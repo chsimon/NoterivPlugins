@@ -13,7 +13,8 @@
 
 | Plugin | Author | Description |
 |---|---|---|
-| **Word Count** | Jace Sleeman | Live word, character, and reading time stats in the status bar. Click for detailed breakdown. |
+| **Word Count**   | Jace Sleeman           | Live word, character, and reading time stats in the status bar. Click for detailed breakdown. |
+| **Persian Date** | Muhammadhussein Ammari | Persian date in the status bar.                                                               |
 
 <br />
 
