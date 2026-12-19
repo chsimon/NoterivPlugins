@@ -13,6 +13,7 @@
       "version": "1.0.0",
       "dir": "plugins/word-count"
     },
+    {
       "id": "persian-date",
       "name": "Persian Date",
       "description": "Persian date in the status bar.",
