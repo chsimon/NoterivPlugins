@@ -4,14 +4,19 @@ Edit **Portable Markdown (PMD)** files in a dedicated Noteriv desktop sidebar pa
 
 ## Features
 
-- Find, create, edit, and save `.pmd` files in the vault.
+- Find `.pmd` files recursively, with no arbitrary 1,000-entry cutoff.
+- Create, edit, and save PMD documents.
+- Keep unsaved drafts when closing the panel, switching files, creating a new document, or converting a note. Restore them from the draft selector.
+- Read the file again before overwriting it and ask for confirmation if it changed elsewhere.
 - Check the PMD 0.1 container locally.
 - Validate documents with the official `pmd.wasm` engine.
 - Preview generated SVG pages.
 - Export PDF, record layout, and recalculate formulas.
-- Convert the current Markdown note to PMD and extract a PMD body to Markdown.
+- Convert the current Markdown note to PMD using `api.app.currentFile` at click time, and extract a PMD body to Markdown.
+- Preserve fenced code blocks, indented code, and inline code during conversion.
 - Embed local textual SVG images as UTF-8 assets.
 - Use the official style and five Noto fonts in full builds.
+- Restore the embedded engine after importing a replacement.
 - Follow the active Noteriv theme, with a printer panel icon.
 
 ## Requirements
@@ -27,42 +32,58 @@ Edit **Portable Markdown (PMD)** files in a dedicated Noteriv desktop sidebar pa
 4. Open **Settings > Ecosystem > Plugins** and enable **Portable Markdown** if needed.
 5. Open the **Portable Markdown** sidebar panel.
 
+Noteriv downloads only `manifest.json` and `main.js` for community plugins. The full MIT notices for `pmd-web` and `pmd-rs` are therefore embedded as comments in `main.js`. The Noto SIL Open Font License is also embedded when the fonts are included.
+
 ## Usage
 
 ### Convert a Markdown note
 
 1. Open the Markdown note in Noteriv.
-2. Click **Convertir la note ouverte** in the Portable Markdown panel.
-3. If Noteriv does not provide the note path, enter its vault-relative path, such as `Notes/My-note.md`, and click the button again.
-4. The created PMD file opens in the panel. Existing files are never overwritten.
+2. Click **Convertir la note ouverte** in the Portable Markdown panel, or use the command palette.
+3. The plugin reads the active note path when you click. The fallback path field is empty unless you type a vault-relative path yourself, such as `Notes/My-note.md`.
+4. The created PMD file opens in the panel. Existing files are not overwritten, and any previous panel draft remains available in the draft selector.
 
-On macOS, open the command palette with **Cmd+Shift+P**. Plugin commands are listed under **Plugins**.
+Conversion warnings are shown in the panel and in a notification. Emoji, footnotes, and non-Latin scripts can be rejected by the official engine when the embedded Noto subsets lack the required glyphs. The converter warns about these cases instead of promising a successful preview or PDF export.
+
+On macOS, open the command palette with **Cmd+Shift+P**. Plugin commands are listed under **Plugins**. PDF export was tested successfully on macOS by Christian Simon.
+
+### Drafts and external changes
+
+Unsaved panel text is kept in memory and can be restored after closing the panel, switching files, clicking **Nouveau**, or converting a note. Drafts last for the current application session, not across a full application restart.
+
+Before overwriting the loaded file, the plugin reads it again. If it changed or disappeared elsewhere, the panel asks for confirmation. Cancelling preserves the draft.
 
 ### Validate, preview, and export
 
 Load a `.pmd` file in the panel, then use **Valider**, **Aperçu**, or **Exporter PDF**. Layout recording and formula recalculation are available before saving or exporting.
 
-## Offline behavior
+The **Insert template** command refuses normal Markdown notes. In a `.pmd` file it inserts a lightweight template without the five fonts. Add the required style and font assets before expecting standalone pagination.
 
-The plugin does not download anything during normal use. The official engine is either embedded in `main.js` or imported once in **Settings > Portable Markdown**, then stored in the vault. An explicitly imported engine takes precedence over the embedded engine.
+## Offline behavior and engine selection
+
+The plugin does not download anything during normal use. The official engine is either embedded in `main.js` or imported in **Settings > Portable Markdown**, then stored in the vault.
+
+An explicitly imported engine remains preferred until you click **Réutiliser le moteur intégré**. That button removes the imported cache and restores the engine shipped with the current plugin, allowing later plugin updates to use their own embedded engine.
 
 ## Conversion limits
 
 The JavaScript converter is intentionally simpler than `pmd compile`:
 
-- Frontmatter support is a YAML subset.
-- Wiki links become plain text.
+- Frontmatter support is a YAML subset. Short flow lists such as `tags: [a, b]` become repeated `keyword` entries.
+- An invalid date such as `2026-12-26 10:30` is omitted with a warning instead of failing the whole conversion. Use an ISO value such as `2026-12-26T10:30:00+01:00`.
+- Wiki links become plain text outside code.
+- Fenced code blocks, indented code, and inline code spans are left unchanged.
 - Remote images become links.
 - Only local textual SVG files are embedded automatically. Use `pmd compile` for PNG, JPEG, and other binary assets.
-- HTML is escaped and tables receive their required outer pipes.
-- Complex Markdown constructs should be checked after conversion.
+- HTML is escaped and tables receive their required outer pipes outside code.
 - Markdown extraction recovers UTF-8 SVG assets, not Base64 binary assets.
+- Emoji, footnotes, and non-Latin text trigger compatibility warnings because the embedded font subsets may not contain the required glyphs.
 
 PMD 0.1 is still a draft and layout is proposed for PMD 0.2. The format may evolve.
 
 ## Development
 
-The source archive contains the build script and tests:
+The repository includes the build script, template, official adapter, tests, and package metadata:
 
 ```sh
 node build.js
@@ -70,11 +91,13 @@ node --check main.js
 node --test tests/test.js
 ```
 
-A full build with `pmd.wasm` and all five fonts runs 17 tests, including official engine validation and SVG generation.
+The suite contains 29 tests. Without `pmd.wasm` and all five fonts, the real-engine test is explicitly skipped. A full build should run all 29 tests, including official engine validation and SVG generation.
+
+To compile the official engine and fonts, run `./build-pmd-wasm.sh` with Git, Node.js, rustup, and network access available. See `build-pmd-wasm.sh` for the pinned official build steps.
 
 ## Third-party notices
 
-See `THIRD_PARTY_NOTICES.md` for the MIT and SIL Open Font License texts applying to the included third-party components.
+See `THIRD_PARTY_NOTICES.md` for details. The complete MIT texts for `pmd-web` and `pmd-rs` are also embedded in `main.js`, and the SIL Open Font License is embedded when the Noto fonts are included.
 
 ## Sources
 
