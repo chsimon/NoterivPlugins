@@ -733,6 +733,68 @@ function assemblePmd(meta, body, assets, includeDefaultLayout) {
   return output.join("\n");
 }
 
+function normalizeStyleCss(css) {
+  if (typeof css !== "string") throw new Error("Le fichier CSS doit contenir du texte UTF-8.");
+  var normalized = css.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  if (normalized.includes("\0")) throw new Error("Le fichier CSS contient un caractère nul.");
+  if (normalized.split("\n").some(function(line) { return line.startsWith("%PMD:"); })) {
+    throw new Error("Le CSS ne peut pas contenir de marqueur %PMD: en début de ligne.");
+  }
+  normalized = normalized.replace(/^\n+/, "").replace(/\n+$/, "");
+  if (!normalized.trim()) throw new Error("Le fichier CSS est vide.");
+  return normalized;
+}
+
+function replacePmdStyle(source, css) {
+  if (typeof source !== "string" || !source.trim()) {
+    throw new Error("Ouvrez d'abord un document PMD dans le panneau.");
+  }
+  var normalizedCss = normalizeStyleCss(css);
+  var lines = source.replace(/\r\n?/g, "\n").split("\n");
+  var styleLines = [];
+  lines.forEach(function(line, index) {
+    if (line === "%PMD:style") styleLines.push(index);
+  });
+  if (styleLines.length > 1) throw new Error("Le document contient plusieurs sections %PMD:style.");
+
+  if (styleLines.length === 1) {
+    var start = styleLines[0];
+    var end = start + 1;
+    while (end < lines.length && !lines[end].startsWith("%PMD:")) end += 1;
+    lines.splice(start + 1, end - start - 1, normalizedCss);
+  } else {
+    var insertAt = -1;
+    for (var index = 1; index < lines.length; index += 1) {
+      if (!lines[index].startsWith("%PMD:")) continue;
+      var marker = markerName(lines[index]);
+      if (marker && SECTION_RANK[marker.name] > SECTION_RANK.style) {
+        insertAt = index;
+        break;
+      }
+    }
+    if (insertAt < 0) throw new Error("Section %PMD:end introuvable : le document PMD est incomplet.");
+    lines.splice(insertAt, 0, "%PMD:style", normalizedCss);
+  }
+
+  var revised = lines.join("\n");
+  return revised.endsWith("\n") ? revised : revised + "\n";
+}
+
+async function readStyleFile(file) {
+  if (!file) throw new Error("Choisissez d'abord un fichier .css.");
+  if (!/\.css$/i.test(file.name || "")) throw new Error("Le fichier choisi doit porter l'extension .css.");
+  if (typeof file.arrayBuffer !== "function") throw new Error("Lecture du fichier CSS impossible dans cette version de Noteriv.");
+  var buffer = await file.arrayBuffer();
+  if (buffer.byteLength > 2 * 1024 * 1024) throw new Error("Le fichier CSS est trop volumineux (maximum 2 Mo).");
+  var css;
+  try {
+    css = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+  } catch (_) {
+    throw new Error("Le fichier CSS doit être encodé en UTF-8.");
+  }
+  return normalizeStyleCss(css);
+}
+
 function yamlQuote(value) {
   return JSON.stringify(String(value));
 }
@@ -911,6 +973,7 @@ function actionError(action, error) {
   var labels = {
     refresh: "Actualisation impossible",
     convert: "Conversion PMD impossible",
+    "apply-style": "Application du style impossible",
     save: "Enregistrement impossible",
     preview: "Aperçu impossible",
     record: "Enregistrement de la mise en page impossible",
@@ -1035,9 +1098,15 @@ function insertTemplate() {
 
 function pluginStyles() {
   return [
-    '.nr-pmd{display:flex;flex-direction:column;gap:8px;padding:12px;color:var(--text-primary);background:transparent;font-family:var(--text-font,var(--font-sans,"Inter",system-ui,sans-serif));font-size:13px;line-height:1.45}',
+    '.nr-pmd{display:flex;flex-direction:column;gap:6px;padding:10px;color:var(--text-primary);background:transparent;font-family:var(--text-font,var(--font-sans,"Inter",system-ui,sans-serif));font-size:13px;line-height:1.45}',
     '.nr-pmd *{box-sizing:border-box}.nr-pmd button,.nr-pmd select{max-width:100%;font-family:inherit}',
     '.nr-pmd .row{display:flex;flex-wrap:wrap;gap:6px}',
+    '.nr-pmd .nr-pmd-section{padding:0 7px 7px;border:1px solid color-mix(in srgb,var(--text-primary) 10%,transparent);border-radius:6px;background:transparent}',
+    '.nr-pmd .nr-pmd-section>summary{padding:6px 0;color:var(--text-primary);font-size:12px;font-weight:600;line-height:1.4;cursor:pointer;user-select:none}',
+    '.nr-pmd .nr-pmd-section>summary:focus-visible{outline:1px solid var(--accent);outline-offset:2px}',
+    '.nr-pmd .nr-pmd-section[open]>summary{margin-bottom:6px}',
+    '.nr-pmd .section-body{display:flex;flex-direction:column;gap:6px}',
+    '.nr-pmd .file-name{overflow-wrap:anywhere}',
     '.nr-pmd .st-test-btn{padding:5px 10px;border:1px solid color-mix(in srgb,var(--text-primary) 12%,transparent);border-radius:6px;background:transparent;color:var(--text-secondary);font-size:12px;font-weight:400;line-height:1.4;cursor:pointer;transition:background .12s ease,border-color .12s ease,color .12s ease}',
     '.nr-pmd .st-test-btn:hover:not(:disabled){border-color:color-mix(in srgb,var(--text-primary) 22%,transparent);background:color-mix(in srgb,var(--text-primary) 6%,transparent);color:var(--text-primary)}',
     '.nr-pmd .st-test-btn:focus-visible{outline:1px solid var(--accent);outline-offset:2px}',
@@ -1047,11 +1116,11 @@ function pluginStyles() {
     '.nr-pmd .st-text-input{padding:5px 8px;font-family:var(--font-mono,var(--editor-font,"JetBrains Mono",monospace))}',
     '.nr-pmd .st-select:hover,.nr-pmd .st-text-input:hover{border-color:color-mix(in srgb,var(--text-primary) 22%,transparent);color:var(--text-primary)}',
     '.nr-pmd .st-select:focus,.nr-pmd .st-text-input:focus{border-color:color-mix(in srgb,var(--accent) 55%,transparent);color:var(--text-primary);outline:none}',
-    '.nr-pmd textarea.st-text-input{min-height:230px;resize:vertical;padding:8px;font-size:12px;line-height:1.55;tab-size:2}',
+    '.nr-pmd textarea.st-text-input{min-height:180px;resize:vertical;padding:8px;font-size:12px;line-height:1.55;tab-size:2}',
     '.nr-pmd .status{white-space:pre-wrap;overflow-wrap:anywhere;padding:7px 8px;border:1px solid var(--border);border-radius:6px;background:transparent;color:var(--text-secondary);font-size:12px}',
     '.nr-pmd .status:empty{display:none}',
     '.nr-pmd .error{color:var(--red,#f38ba8)}.nr-pmd .ok{color:var(--green,#a6e3a1)}',
-    '.nr-pmd .pages{max-height:480px;overflow:auto;display:flex;flex-direction:column;align-items:center;gap:10px;padding:8px 0;background:transparent}',
+    '.nr-pmd .pages{max-height:360px;overflow:auto;display:flex;flex-direction:column;align-items:center;gap:10px;padding:8px 0;background:transparent}',
     '.nr-pmd .pages[hidden]{display:none}',
     '.nr-pmd .page{max-width:100%;height:auto;background:white;box-shadow:0 1px 4px color-mix(in srgb,var(--text-primary) 18%,transparent)}',
     '.nr-pmd .label{text-align:center;color:var(--text-muted);font-size:11px}',
@@ -1062,7 +1131,7 @@ function pluginStyles() {
     '.nr-pmd-settings h2{color:var(--text-primary);font-size:14px;font-weight:600;line-height:1.4}',
     '.nr-pmd-settings p{color:var(--text-secondary);font-size:12px;line-height:1.55}',
     '.nr-pmd-settings .engine-status{padding:8px;border:1px solid var(--border);border-radius:6px;background:transparent;color:var(--text-secondary);font-size:12px;overflow-wrap:anywhere}',
-    '.nr-pmd-settings input[type="file"]{padding:6px 0;border:0;background:transparent;color:var(--text-secondary);font-family:inherit;font-size:12px}'
+    '.nr-pmd input[type="file"]{width:100%;padding:6px 0;border:0;background:transparent;color:var(--text-secondary);font-family:inherit;font-size:12px}'
   ].join("");
 }
 
@@ -1070,18 +1139,50 @@ function staticPanelHtml() {
   return [
     '<div class="nr-pmd">',
     '<style>', pluginStyles(), '</style>',
+    '<details class="nr-pmd-section" open>',
+    '<summary>Conversion Markdown</summary>',
+    '<div class="section-body">',
     '<div class="help">Convertit la note Markdown active, puis ouvre le PMD créé dans ce panneau.</div>',
     '<div class="row"><button type="button" class="st-test-btn" data-action="convert">Convertir la note ouverte</button></div>',
     '<input type="text" class="st-text-input" data-role="convert-path" aria-label="Chemin de secours de la note Markdown" placeholder="Chemin de secours : Notes/Ma-note.md">',
+    '</div>',
+    '</details>',
+    '<details class="nr-pmd-section" open>',
+    '<summary>Document PMD</summary>',
+    '<div class="section-body">',
     '<div class="help">Fichiers .pmd du coffre. Aperçu et PDF utilisent le moteur officiel configuré.</div>',
     '<select class="st-select" data-role="drafts" aria-label="Brouillons non enregistrés" hidden></select>',
     '<select class="st-select" data-role="files" aria-label="Fichiers PMD"></select>',
     '<div class="row"><button type="button" class="st-test-btn" data-action="refresh">Actualiser</button><button type="button" class="st-test-btn" data-action="new">Nouveau</button></div>',
     '<input type="text" class="st-text-input" data-role="path" aria-label="Chemin du fichier PMD" placeholder="dossier/document.pmd">',
-    '<textarea class="st-text-input" data-role="source" aria-label="Source PMD" spellcheck="false"></textarea>',
-    '<div class="row"><button type="button" class="st-test-btn" data-action="save">Enregistrer</button><button type="button" class="st-test-btn" data-action="validate">Valider</button><button type="button" class="st-test-btn" data-action="preview">Aperçu</button></div>',
+    '</div>',
+    '</details>',
+    '<details class="nr-pmd-section">',
+    '<summary>Style CSS du document</summary>',
+    '<div class="section-body">',
+    '<label class="section-label">Fichier CSS<input type="file" data-role="style-file" accept=".css,text/css"></label>',
+    '<div data-role="style-file-name" class="help file-name">Aucun fichier CSS choisi.</div>',
+    '<div class="row"><button type="button" class="st-test-btn" data-action="apply-style">Appliquer le style</button></div>',
+    '<div class="help">Remplace uniquement %PMD:style dans le document courant, sans enregistrer. Cliquez ensuite sur Fixer la mise en page, puis sur Enregistrer. Les références asset: doivent correspondre à des assets présents.</div>',
+    '</div>',
+    '</details>',
+    '<details class="nr-pmd-section">',
+    '<summary>Source PMD</summary>',
+    '<div class="section-body"><textarea class="st-text-input" data-role="source" aria-label="Source PMD" spellcheck="false"></textarea></div>',
+    '</details>',
+    '<details class="nr-pmd-section">',
+    '<summary>Enregistrement et mise en page</summary>',
+    '<div class="section-body">',
+    '<div class="row"><button type="button" class="st-test-btn" data-action="save">Enregistrer</button><button type="button" class="st-test-btn" data-action="validate">Valider</button></div>',
     '<div class="row"><button type="button" class="st-test-btn" data-action="record">Fixer la mise en page</button><button type="button" class="st-test-btn" data-action="recalculate">Recalculer</button></div>',
-    '<div class="row"><button type="button" class="st-test-btn" data-action="pdf">Exporter PDF</button><button type="button" class="st-test-btn" data-action="extract">Extraire en .md</button></div>',
+    '</div>',
+    '</details>',
+    '<details class="nr-pmd-section">',
+    '<summary>Aperçu et export</summary>',
+    '<div class="section-body">',
+    '<div class="row"><button type="button" class="st-test-btn" data-action="preview">Aperçu</button><button type="button" class="st-test-btn" data-action="pdf">Exporter PDF</button><button type="button" class="st-test-btn" data-action="extract">Extraire en .md</button></div>',
+    '</div>',
+    '</details>',
     '<div data-role="status" class="status" role="status">Prêt.</div>',
     '<div data-role="confirm" class="status error" role="alert" hidden>',
     '<div data-role="confirm-message"></div>',
@@ -1100,6 +1201,8 @@ function makePanel(container) {
     drafts: root.querySelector('[data-role="drafts"]'),
     convertPath: root.querySelector('[data-role="convert-path"]'),
     path: root.querySelector('[data-role="path"]'),
+    styleFile: root.querySelector('[data-role="style-file"]'),
+    styleFileName: root.querySelector('[data-role="style-file-name"]'),
     source: root.querySelector('[data-role="source"]'),
     status: root.querySelector('[data-role="status"]'),
     confirm: root.querySelector('[data-role="confirm"]'),
@@ -1141,6 +1244,7 @@ function makePanel(container) {
       // Une confirmation doit rester cliquable pendant l'action qui l'attend.
       button.disabled = value && !button.hasAttribute("data-confirm");
     });
+    if (elements.styleFile) elements.styleFile.disabled = value;
   }
 
   function draftSnapshot() {
@@ -1292,6 +1396,37 @@ function makePanel(container) {
     preserveDraft();
     say("Nouveau document. Le brouillon précédent est conservé dans la liste des brouillons.");
     elements.path.focus();
+  }
+
+  async function applyStyle() {
+    if (!elements.source.value.trim()) throw new Error("Ouvrez d'abord un document PMD dans le panneau.");
+    var file = elements.styleFile && elements.styleFile.files ? elements.styleFile.files[0] : null;
+    var css = await readStyleFile(file);
+    var revised = replacePmdStyle(elements.source.value, css);
+    var local = parsePmd(revised);
+    if (!local.valid) throw new Error("Le PMD résultant est invalide :\n" + formatProblems(local.problems));
+
+    var missing = [];
+    var assetPattern = /url\(\s*(['"]?)asset:([a-z0-9][a-z0-9._-]*)\1\s*\)/gi;
+    var match;
+    while ((match = assetPattern.exec(css)) !== null) {
+      var id = match[2];
+      var present = local.assets.some(function(asset) { return asset.id === id; });
+      if (!present && !missing.includes(id)) missing.push(id);
+    }
+    if (missing.length) {
+      throw new Error("Asset(s) référencé(s) absent(s) du PMD : " + missing.join(", ") + ". Ajoutez-les avant d'appliquer ce style.");
+    }
+
+    elements.source.value = revised;
+    elements.styleFileName.textContent = file.name;
+    state.source = revised;
+    state.dirty = true;
+    state.token += 1;
+    clearPages();
+    preserveDraft();
+    say("Style appliqué : " + file.name + ". Cliquez sur Fixer la mise en page, puis sur Enregistrer.", "ok");
+    return revised;
   }
 
   async function save() {
@@ -1468,6 +1603,7 @@ function makePanel(container) {
       if (action === "refresh") await refresh();
       else if (action === "convert") await convertCurrentToPmd(elements.convertPath.value, say);
       else if (action === "new") newDocument();
+      else if (action === "apply-style") await applyStyle();
       else if (action === "save") await save();
       else if (action === "validate") await validate();
       else if (action === "preview") await preview();
@@ -1489,6 +1625,12 @@ function makePanel(container) {
   root.querySelector('[data-confirm="cancel"]').addEventListener("click", function() { resolveConfirmation(false); });
   elements.files.addEventListener("change", function() { if (elements.files.value) runLoad(elements.files.value); });
   elements.drafts.addEventListener("change", function() { if (elements.drafts.value) restoreDraft(elements.drafts.value).catch(function(error) { say(error.message, "error"); }); });
+  if (elements.styleFile) {
+    elements.styleFile.addEventListener("change", function() {
+      var file = elements.styleFile.files && elements.styleFile.files[0];
+      elements.styleFileName.textContent = file ? file.name : "Aucun fichier CSS choisi.";
+    });
+  }
   elements.source.addEventListener("input", function() {
     state.dirty = true;
     state.source = elements.source.value;
@@ -1528,6 +1670,7 @@ function makePanel(container) {
   var controller = {
     refresh: refresh,
     load: load,
+    applyStyle: applyStyle,
     extractMarkdown: extractMarkdown,
     getSource: function() { return elements.source.value; },
     getDirty: function() { return state.dirty; },
@@ -1679,6 +1822,9 @@ module.exports = {
     restoreEmbeddedWasm: restoreEmbeddedWasm,
     openOfficial: openOfficial,
     assemblePmd: assemblePmd,
+    normalizeStyleCss: normalizeStyleCss,
+    replacePmdStyle: replacePmdStyle,
+    readStyleFile: readStyleFile,
     hasDefaultLayout: hasDefaultLayout,
     staticPanelHtml: staticPanelHtml,
     staticSettingsHtml: staticSettingsHtml,

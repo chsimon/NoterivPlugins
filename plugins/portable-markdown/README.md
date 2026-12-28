@@ -6,6 +6,8 @@ Edit **Portable Markdown (PMD)** files in a dedicated Noteriv desktop sidebar pa
 
 - Find `.pmd` files recursively, with no arbitrary 1,000-entry cutoff.
 - Create, edit, and save PMD documents.
+- Apply a local CSS file to the current document's `%PMD:style` section without changing its body, metadata, assets, or layout section.
+- Keep the sidebar compact with six collapsible sections; only Markdown conversion and PMD document selection are open by default.
 - Keep unsaved drafts when closing the panel, switching files, creating a new document, or converting a note. Restore them from the draft selector.
 - Read the file again before overwriting it and ask for confirmation if it changed elsewhere.
 - Check the PMD 0.1 container locally.
@@ -46,6 +48,16 @@ Noteriv downloads only `manifest.json` and `main.js` for community plugins. The 
 Conversion warnings are shown in the panel and in a notification. Emoji, footnotes, and non-Latin scripts can be rejected by the official engine when the embedded Noto subsets lack the required glyphs. The converter warns about these cases instead of promising a successful preview or PDF export.
 
 On macOS, open the command palette with **Cmd+Shift+P**. Plugin commands are listed under **Plugins**. PDF export was tested successfully on macOS by Christian Simon.
+
+### Apply a CSS file to the current document
+
+1. Open or convert a `.pmd` document in the panel.
+2. Expand **Style CSS du document**, choose a UTF-8 `.css` file (maximum 2 MB), and click **Appliquer le style**.
+3. The plugin replaces only `%PMD:style`, or inserts that section before the assets when it is missing. It does not save the file automatically. The previous preview is cleared and the change is preserved as a draft.
+4. Expand **Enregistrement et mise en page** and click **Fixer la mise en page**. This recalculates `%PMD:layout` after the style change.
+5. Click **Enregistrer**, then open **Aperçu et export** to use **Aperçu** and **Exporter PDF**.
+
+CSS lines cannot start with `%PMD:`, which prevents accidental injection of PMD sections. Every `url(asset:...)` reference must match an asset already present in the document. Custom `@font-face` rules therefore need their font assets embedded in the PMD; choosing a CSS file does not import font files automatically. The existing layout section is preserved, but the official engine treats it as stale until **Fixer la mise en page** is used.
 
 ### Drafts and external changes
 
@@ -91,7 +103,7 @@ node --check main.js
 node --test tests/test.js
 ```
 
-The suite contains 29 tests. Without `pmd.wasm` and all five fonts, the real-engine test is explicitly skipped. A full build should run all 29 tests, including official engine validation and SVG generation.
+The suite contains 34 tests. Without `pmd.wasm` and all five fonts, the two real-engine tests are explicitly skipped. A full build should run all 34 tests, including official engine validation, SVG generation, and stale-layout detection after a CSS change.
 
 To compile the official engine and fonts, run `./build-pmd-wasm.sh` with Git, Node.js, rustup, and network access available. See `build-pmd-wasm.sh` for the pinned official build steps.
 

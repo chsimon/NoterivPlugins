@@ -104,17 +104,19 @@ async function settlePanel() {
 function createPanelHarness() {
   const root = new FakeElement();
   const roles = {};
-  for (const name of ["files", "drafts", "convert-path", "path", "source", "status", "confirm", "confirm-message", "pages"]) {
-    const element = new FakeElement(name === "source" ? "textarea" : name.includes("path") ? "input" : "div");
+  for (const name of ["files", "drafts", "convert-path", "path", "style-file", "style-file-name", "source", "status", "confirm", "confirm-message", "pages"]) {
+    const tagName = name === "source" ? "textarea" : name === "style-file" || name.includes("path") ? "input" : "div";
+    const element = new FakeElement(tagName);
     roles[name] = element;
     root.queries['[data-role="' + name + '"]'] = element;
   }
+  roles["style-file"].files = [];
   roles.drafts.hidden = true;
   roles.confirm.hidden = true;
   roles.pages.hidden = true;
   const actions = {};
   const buttons = [];
-  for (const name of ["convert", "refresh", "new", "save", "validate", "preview", "record", "recalculate", "pdf", "extract"]) {
+  for (const name of ["convert", "refresh", "new", "apply-style", "save", "validate", "preview", "record", "recalculate", "pdf", "extract"]) {
     const button = new FakeElement("button");
     button.dataset.action = name;
     actions[name] = button;
@@ -141,6 +143,24 @@ function createPanelHarness() {
     body: new FakeElement("body")
   };
   return { container, root, roles, actions, accept, cancel };
+}
+
+async function loadPanelFile(target, source) {
+  env.files.set(target, source);
+  const harness = createPanelHarness();
+  plugin._test.renderPanel(harness.container);
+  await settlePanel();
+  harness.roles.files.value = target;
+  await harness.roles.files.emit("change");
+  await settlePanel();
+  return harness;
+}
+
+function localCssFile(name, content) {
+  return {
+    name,
+    arrayBuffer: async () => new TextEncoder().encode(content).buffer
+  };
 }
 
 let env;
@@ -170,6 +190,53 @@ test("le contrôle local refuse CR, BOM, marqueurs inconnus et fin absente", () 
   assert.equal(plugin._test.parsePmd("\uFEFF" + minimal).valid, false);
   assert.equal(plugin._test.parsePmd(minimal.replace("%PMD:end", "%PMD:unknown")).valid, false);
   assert.equal(plugin._test.parsePmd(minimal.replace("%PMD:end\n", "")).valid, false);
+});
+
+test("le style CSS remplace ou insère uniquement la section style", () => {
+  const source = [
+    "%PMD-0.1",
+    "%PMD:meta",
+    "title: Test",
+    "%PMD:body",
+    "# Titre",
+    "%PMD:style",
+    "body { color: red; }",
+    "%PMD:asset font-1 font/ttf base64",
+    "AA==",
+    "%PMD:layout",
+    "version: 1",
+    "%PMD:end",
+    ""
+  ].join("\n");
+  assert.equal(plugin._test.parsePmd(source).valid, true);
+  const css = "\uFEFF@page { size: A5; }\r\nbody { color: blue; }\r\n";
+  const revised = plugin._test.replacePmdStyle(source, css);
+  assert.equal(plugin._test.parsePmd(revised).valid, true, JSON.stringify(plugin._test.parsePmd(revised).problems));
+  assert.match(revised, /%PMD:style\n@page \{ size: A5; \}\nbody \{ color: blue; \}\n%PMD:asset/);
+  assert.doesNotMatch(revised, /color: red|\r|\uFEFF/);
+  assert.match(revised, /# Titre/);
+  assert.match(revised, /%PMD:asset font-1 font\/ttf base64\nAA==/);
+  assert.match(revised, /%PMD:layout\nversion: 1\n%PMD:end\n$/);
+
+  const withoutStyle = source.replace("%PMD:style\nbody { color: red; }\n", "");
+  const inserted = plugin._test.replacePmdStyle(withoutStyle, "body { color: green; }");
+  assert.equal(plugin._test.parsePmd(inserted).valid, true);
+  assert.ok(inserted.indexOf("%PMD:style") < inserted.indexOf("%PMD:asset"));
+  assert.match(inserted, /%PMD:style\nbody \{ color: green; \}\n%PMD:asset/);
+});
+
+test("le fichier CSS est validé avant toute modification du document", async () => {
+  const minimal = fs.readFileSync(path.join(__dirname, "minimal.pmd"), "utf8");
+  assert.throws(() => plugin._test.replacePmdStyle(minimal, "%PMD:body\nTexte injecté"), /marqueur %PMD:/);
+  assert.throws(() => plugin._test.replacePmdStyle(minimal, " \n"), /vide/);
+  await assert.rejects(
+    () => plugin._test.readStyleFile({ name: "style.txt", arrayBuffer: async () => { throw new Error("ne doit pas être lu"); } }),
+    /extension \.css/
+  );
+  await assert.rejects(
+    () => plugin._test.readStyleFile({ name: "style.css", arrayBuffer: async () => Uint8Array.from([0xff]).buffer }),
+    /UTF-8/
+  );
 });
 
 test("les dates et langues PMD sont contrôlées", () => {
@@ -318,6 +385,11 @@ test("l’icône et les styles du panneau suivent les conventions de Noteriv", (
   assert.match(html, /class="st-test-btn"/);
   assert.match(html, /class="st-text-input"/);
   assert.match(html, /class="st-select"/);
+  assert.equal((html.match(/<details class="nr-pmd-section"/g) || []).length, 6);
+  assert.equal((html.match(/<details class="nr-pmd-section" open>/g) || []).length, 2);
+  assert.match(html, /<summary>Style CSS du document<\/summary>/);
+  assert.match(html, /data-role="style-file"/);
+  assert.match(html, /data-action="apply-style"/);
   assert.doesNotMatch(html, /--border-primary|background:var\(--bg-primary|background:var\(--bg-secondary|rgba\(0,0,0/);
 });
 
@@ -500,6 +572,49 @@ test("une conversion conserve le brouillon ouvert dans le panneau", async () => 
   assert.equal(harness.roles.source.value, draft);
 });
 
+test("Appliquer le style modifie le brouillon sans enregistrer automatiquement", async () => {
+  const minimal = fs.readFileSync(path.join(__dirname, "minimal.pmd"), "utf8");
+  const target = "Notes/Test.pmd";
+  const harness = await loadPanelFile(target, minimal);
+  harness.roles.pages.hidden = false;
+  harness.roles["style-file"].files = [localCssFile("compact.css", "@page { size: A5; }\nbody { font-size: 11pt; }")];
+  await harness.roles["style-file"].emit("change");
+  assert.equal(harness.roles["style-file-name"].textContent, "compact.css");
+
+  await harness.actions["apply-style"].emit("click");
+  await settlePanel();
+  const revised = harness.roles.source.value;
+  assert.equal(plugin._test.parsePmd(revised).valid, true);
+  assert.match(revised, /%PMD:style\n@page \{ size: A5; \}\nbody \{ font-size: 11pt; \}\n%PMD:end/);
+  assert.equal(env.files.get(target), minimal, "Le fichier disque ne doit pas changer avant Enregistrer");
+  assert.equal(harness.roles.pages.hidden, true, "L'ancien aperçu doit être invalidé");
+  assert.match(harness.roles.status.textContent, /Fixer la mise en page, puis sur Enregistrer/);
+  assert.equal(plugin._test.draftKeys().includes("file:" + target), true);
+
+  await harness.actions.save.emit("click");
+  await settlePanel();
+  assert.match(env.files.get(target), /@page \{ size: A5; \}/);
+  assert.equal(plugin._test.draftKeys().includes("file:" + target), false);
+});
+
+test("Appliquer le style refuse une référence asset absente sans modifier le PMD", async () => {
+  const minimal = fs.readFileSync(path.join(__dirname, "minimal.pmd"), "utf8");
+  const target = "Notes/Test.pmd";
+  const harness = await loadPanelFile(target, minimal);
+  harness.roles["style-file"].files = [localCssFile(
+    "missing-font.css",
+    '@font-face { font-family: "Missing"; src: url("asset:missing-font"); }'
+  )];
+
+  await harness.actions["apply-style"].emit("click");
+  await settlePanel();
+  assert.equal(harness.roles.source.value, minimal);
+  assert.equal(env.files.get(target), minimal);
+  assert.match(harness.roles.status.textContent, /Application du style impossible/);
+  assert.match(harness.roles.status.textContent, /missing-font/);
+  assert.equal(plugin._test.draftKeys().includes("file:" + target), false);
+});
+
 test("la sauvegarde demande confirmation avant d’écraser un changement externe", async () => {
   const minimal = fs.readFileSync(path.join(__dirname, "minimal.pmd"), "utf8");
   const target = "Notes/Test.pmd";
@@ -570,4 +685,30 @@ test("le vrai moteur intégré ouvre un PMD converti avec sa mise en page et pro
   assert.equal(file.info.valid, true, JSON.stringify(file.info.problems));
   assert.ok(file.info.pages >= 1);
   assert.match(file.page(0), /<svg[\s>]/);
+});
+
+test("le vrai moteur détecte une mise en page obsolète après un changement de style", async (t) => {
+  if (!plugin._test.hasEmbeddedWasm()) {
+    t.skip("Aucun vendor/pmd.wasm intégré ; exécuter build-pmd-wasm.sh pour activer ce test.");
+    return;
+  }
+  if (!plugin._test.hasDefaultLayout()) {
+    t.skip("Les cinq polices officielles sont absentes ; exécuter build-pmd-wasm.sh pour activer ce test.");
+    return;
+  }
+  const converted = await plugin._test.markdownToPmd("# Style\n\nUn paragraphe pour vérifier la pagination.", "Style.md");
+  const initial = await plugin._test.openOfficial(converted.source);
+  assert.equal(initial.info.valid, true, JSON.stringify(initial.info.problems));
+  const recorded = initial.recorded();
+  const styleMatch = converted.source.match(/%PMD:style\n([\s\S]*?)\n%PMD:asset /);
+  assert.ok(styleMatch, "Section style officielle introuvable");
+  const changedCss = styleMatch[1].replace("font-size: 10.5pt", "font-size: 12pt");
+  assert.notEqual(changedCss, styleMatch[1]);
+
+  const revised = plugin._test.replacePmdStyle(recorded, changedCss);
+  const stale = await plugin._test.openOfficial(revised);
+  assert.equal(stale.info.stale, true, JSON.stringify(stale.info.problems));
+  const fixed = await plugin._test.openOfficial(stale.recorded());
+  assert.equal(fixed.info.valid, true, JSON.stringify(fixed.info.problems));
+  assert.equal(fixed.info.stale, false);
 });
