@@ -1,0 +1,8 @@
+{
+  "id": "persian-date",
+  "name": "Persian Date",
+  "version": "1.0.0",
+  "description": "Persian date in the status bar.",
+  "author": "Muhammadhussein Ammari",
+  "main": "main.js"
+}
