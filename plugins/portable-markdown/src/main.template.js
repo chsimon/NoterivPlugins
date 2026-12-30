@@ -1774,7 +1774,7 @@ module.exports = {
     api.ui.addCommand({ id: "insert-template", name: "PMD: Insérer un modèle de document", icon: "add", callback: insertTemplate });
     api.ui.addCommand({ id: "extract-panel", name: "PMD: Extraire le document du panneau en Markdown", icon: "download", callback: extractPanelMarkdown });
     // Noteriv dessine les icônes courtes comme du texte ; un nom comme "printer" serait remplacé par un glyphe générique.
-    api.ui.addSidebarPanel({ id: "pmd-panel", title: "Portable Markdown", icon: "⎙", render: renderPanel });
+    api.ui.addSidebarPanel({ id: "pmd-panel", title: "Portable Markdown", icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.4 2h13.5v14.4H5.4Z" stroke-width="2.93"/><path d="M8.7 9.8V5l2 2.4L12.7 5v4.8"/><path d="M3.6 12.9c-1 0-1.8.8-1.8 1.8v5.8c0 1 .8 1.8 1.8 1.8h16.9c1 0 1.8-.8 1.8-1.8v-5.8c0-1-.8-1.8-1.8-1.8" stroke-width="2.87"/></svg>`, render: renderPanel });
     api.ui.addSettingsTab({ id: "pmd-settings", name: "Portable Markdown", render: renderSettings });
   },
 
