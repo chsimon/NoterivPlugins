@@ -1218,6 +1218,38 @@ async function prepareTemporaryPmd(source, stylePath) {
   return { source: revised, file: file, stylePath: stylePath || "" };
 }
 
+async function prepareCurrentNotePmd(dependencies) {
+  var path = liveCurrentNotePath();
+  if (!path) throw new Error("Ouvrez une note dans Noteriv avant d’utiliser le panneau épuré.");
+  var content = api.editor && typeof api.editor.getContent === "function" ? api.editor.getContent() : null;
+  if (content == null) content = await api.vault.read(path);
+  if (content == null) throw new Error("Note courante introuvable : " + path);
+
+  var direct = content.startsWith("%PMD-");
+  var source = content;
+  if (!direct) {
+    var converted = await markdownToPmd(content, path);
+    if (!converted.validation.valid) {
+      throw new Error("Conversion PMD invalide :\n" + formatProblems(converted.validation.problems));
+    }
+    source = converted.source;
+  }
+
+  // Le panneau épuré ne crée ni note ni .pmd intermédiaire. Le style par défaut
+  // des réglages est appliqué uniquement à cette copie temporaire en mémoire.
+  var prepare = dependencies && typeof dependencies.prepareTemporaryPmd === "function"
+    ? dependencies.prepareTemporaryPmd
+    : prepareTemporaryPmd;
+  var prepared = await prepare(source, config ? config.defaultStyle : "");
+  return {
+    path: path,
+    source: prepared.source,
+    file: prepared.file,
+    stylePath: prepared.stylePath || "",
+    converted: !direct
+  };
+}
+
 function defaultPdfPath(notePath) {
   var relative = normalizeRelativePath(notePath || "note.md") || "note.md";
   var stem = basename(relative).replace(/\.[^.]+$/, "") || "note";
@@ -1716,7 +1748,7 @@ function renderLargePmdPreview(container) {
     if (!valid) {
       var empty = document.createElement("div");
       empty.className = "nr-pmd-large-empty";
-      empty.textContent = "Utilisez Grand aperçu dans le Panneau détaillé. Ce volet restera ouvert à côté du panneau principal.";
+      empty.textContent = "Ouvrez une note avec le Panneau épuré ou utilisez Grand aperçu dans le Panneau détaillé. Ce volet reste adjacent au panneau principal.";
       pages.append(empty);
       return;
     }
@@ -2392,10 +2424,9 @@ function staticCompactPanelHtml() {
   return [
     '<div class="nr-pmd nr-pmd-compact">',
     '<style>', pluginStyles(), '</style>',
-    '<label class="section-label">Style CSS (.css ou .md)<select class="st-select" data-role="compact-style" aria-label="Style CSS des aperçus PMD"></select></label>',
-    '<div class="help">Le style initial vient des réglages. Un fichier .md doit contenir uniquement du CSS brut, sans texte Markdown ni fence.</div>',
-    '<div class="row"><button type="button" class="st-test-btn" data-action="refresh">Rafraîchir</button><button type="button" class="st-test-btn" data-action="save-pdf">Sauvegarder</button></div>',
-    '<div data-role="status" class="status" role="status">Note courante uniquement. Le PMD actif est temporaire.</div>',
+    '<div class="help">La note courante est convertie automatiquement en PMD temporaire, puis ouverte dans le Grand aperçu. Le style par défaut vient des réglages. Aucun fichier intermédiaire n’est créé.</div>',
+    '<div class="row"><button type="button" class="st-test-btn" data-action="refresh">Rafraîchir</button></div>',
+    '<div data-role="status" class="status" role="status">Ouverture de la note courante…</div>',
     '</div>'
   ].join("");
 }
@@ -2416,14 +2447,19 @@ function fillStyleSelect(select, files, selected, emptyLabel) {
   return select.value;
 }
 
-function makeCompactPanel(container) {
+function makeCompactPanel(container, dependencies) {
   container.innerHTML = staticCompactPanelHtml();
   var root = container.querySelector(".nr-pmd");
   var elements = {
-    style: root.querySelector('[data-role="compact-style"]'),
     status: root.querySelector('[data-role="status"]')
   };
-  var state = { busy: false, token: 0 };
+  var state = { busy: false, token: 0, source: "", path: "" };
+  var prepareCurrent = dependencies && typeof dependencies.prepareCurrentNotePmd === "function"
+    ? dependencies.prepareCurrentNotePmd
+    : prepareCurrentNotePmd;
+  var openPreview = dependencies && typeof dependencies.openLargePmdPreview === "function"
+    ? dependencies.openLargePmdPreview
+    : openLargePmdPreview;
 
   function say(message, kind) {
     elements.status.textContent = message;
@@ -2433,79 +2469,52 @@ function makeCompactPanel(container) {
   function setBusy(value) {
     state.busy = value;
     root.querySelectorAll("button").forEach(function(button) { button.disabled = value; });
-    elements.style.disabled = value;
-  }
-
-  async function populateStyles() {
-    var result = await listStyleFiles();
-    fillStyleSelect(elements.style, result.files, config.defaultStyle, "Style propre au document PMD");
   }
 
   async function refresh() {
-    await styleOptionsReady;
-    var stylePath = elements.style.value;
-    var context = await refreshCurrentNotePmdBlocks(stylePath);
-    var rendered = context.records.filter(function(record) { return Boolean(record.file); }).length;
-    var failed = context.records.length - rendered;
-    var subject = context.direct ? "Document PMD courant" : "Bloc PMD " + (context.activeIndex + 1) + " sur " + context.blocks.length;
-    say(subject + " : " + rendered + " aperçu(s) à jour" + (failed ? ", " + failed + " en erreur" : "") + ". Note et fichiers PMD inchangés.", failed ? "error" : "ok");
-    return context;
-  }
-
-  async function savePdf() {
-    await styleOptionsReady;
-    var context = await currentPmdContext();
-    var block = context.blocks[context.activeIndex];
-    var prepared = await prepareTemporaryPmd(block.source, elements.style.value);
-    var result = await savePdfToChosenPath(prepared.file, context.path);
-    if (result.canceled) {
-      say("Export PDF annulé. La note et les fichiers PMD sont inchangés.");
-      return null;
-    }
-    say((result.download ? "Téléchargement PDF demandé : " : "PDF enregistré : ") + result.path + ". PMD temporaire, note inchangée.", "ok");
-    showNotice((result.download ? "Téléchargement PDF demandé : " : "PDF enregistré : ") + result.path, 7000);
-    return result;
-  }
-
-  async function run(action) {
-    if (state.busy) return;
-    setBusy(true);
+    if (state.busy) return null;
     var token = ++state.token;
+    setBusy(true);
+    say("Conversion temporaire de la note courante…");
     try {
-      if (action === "refresh") await refresh();
-      else if (action === "save-pdf") await savePdf();
+      var prepared = await prepareCurrent();
+      if (token !== state.token) return null;
+      state.source = prepared.source || "";
+      state.path = prepared.path || "";
+      await openPreview(prepared.file, prepared.path || prepared.file.info.title || "Document PMD");
+      if (token !== state.token) return null;
+      var subject = prepared.converted === false ? "Document PMD courant" : "Note courante convertie";
+      say(subject + " : " + prepared.file.info.pages + " page(s) dans le Grand aperçu. " + (prepared.stylePath || "Style du document") + ". Aucun fichier intermédiaire créé.", "ok");
+      return prepared;
     } catch (error) {
-      if (token === state.token) say(actionError(action, error), "error");
+      if (token === state.token) say(actionError("refresh", error), "error");
+      return null;
     } finally {
       if (token === state.token) setBusy(false);
     }
   }
 
   root.querySelectorAll("[data-action]").forEach(function(button) {
-    button.addEventListener("click", function() { run(button.dataset.action); });
-  });
-  elements.style.addEventListener("change", function() {
-    say("Style sélectionné : " + (elements.style.value || "style du document") + ". Cliquez sur Rafraîchir pour actualiser les aperçus.");
-  });
-  var styleOptionsReady = populateStyles().catch(function(error) {
-    say("Styles CSS impossibles à lister : " + error.message, "error");
+    button.addEventListener("click", refresh);
   });
 
   var controller = {
     mode: "compact",
     refresh: refresh,
-    savePdf: savePdf,
-    getSource: function() {
-      return activePmdBlock ? (activePmdBlock.preparedSource || activePmdBlock.source) : "";
-    },
+    getSource: function() { return state.source; },
     getDirty: function() { return false; },
     cleanup: function() {
       state.token += 1;
+      state.busy = false;
+      resetLargePmdPreview();
       container.innerHTML = "";
       if (activePanel === controller) activePanel = null;
     }
   };
   activePanel = controller;
+  // L'ouverture du panneau épuré suffit : aucune action intermédiaire n'est
+  // demandée à l'utilisateur avant l'affichage du Grand aperçu.
+  refresh();
   return controller;
 }
 
@@ -2515,8 +2524,7 @@ function panelTitle() {
 
 function registerSidebarPanel() {
   if (!api) return;
-  var detailed = config && config.panelMode === "detailed";
-  if (!detailed) resetLargePmdPreview();
+  resetLargePmdPreview();
   api.ui.removeSidebarPanel("pmd-panel");
   api.ui.removeSidebarPanel(LARGE_PREVIEW_PANEL_ID);
   // PluginMount ne recharge que si la fonction render change. Une closure
@@ -2527,23 +2535,23 @@ function registerSidebarPanel() {
     icon: PMD_ICON,
     render: function(container) { return renderPanel(container); }
   });
-  if (detailed) {
-    api.ui.addSidebarPanel({
-      id: LARGE_PREVIEW_PANEL_ID,
-      title: LARGE_PREVIEW_PANEL_TITLE,
-      icon: LARGE_PREVIEW_ICON,
-      render: function(container) { return renderLargePmdPreview(container); }
-    });
-  }
+  // Le Grand aperçu est disponible dans les deux modes : le panneau détaillé
+  // l'ouvre par son bouton, le panneau épuré l'ouvre automatiquement.
+  api.ui.addSidebarPanel({
+    id: LARGE_PREVIEW_PANEL_ID,
+    title: LARGE_PREVIEW_PANEL_TITLE,
+    icon: LARGE_PREVIEW_ICON,
+    render: function(container) { return renderLargePmdPreview(container); }
+  });
 }
 
-function renderPanel(container) {
+function renderPanel(container, dependencies) {
   if (panelCleanup) {
     var previousCleanup = panelCleanup;
     panelCleanup = null;
     previousCleanup();
   }
-  var controller = config && config.panelMode === "detailed" ? makeDetailedPanel(container) : makeCompactPanel(container);
+  var controller = config && config.panelMode === "detailed" ? makeDetailedPanel(container) : makeCompactPanel(container, dependencies);
   var cleaned = false;
   var cleanup = function() {
     if (cleaned) return;
@@ -2566,7 +2574,7 @@ function staticSettingsHtml() {
     '<p class="help">Si le moteur n’est pas déjà intégré au plugin, téléchargez <code>pmd.wasm</code> depuis <code>https://portablemarkdown.com/pmd.wasm</code>, puis importez-le ici. Il sera conservé en Base64 dans le coffre et restera disponible hors ligne après un redémarrage. Un moteur importé reste prioritaire jusqu’à ce que vous restauriez le moteur intégré.</p>',
     '<label class="section-label">Panneau latéral<select class="st-select" data-role="panel-mode"><option value="detailed">Panneau détaillé</option><option value="compact" selected>Panneau épuré (par défaut)</option></select></label>',
     '<label class="section-label">Style CSS par défaut pour les aperçus et le panneau épuré (.css ou .md)<select class="st-select" data-role="default-style"><option value="">Style propre à chaque document PMD</option></select></label>',
-    '<p class="help">Les fichiers .css et .md du coffre sont listés. Un fichier .md doit contenir uniquement du CSS brut UTF-8, sans texte Markdown ni fence. Ce modèle est appliqué aux aperçus temporaires et aux exports sans modifier la note de style ni les documents PMD.</p>',
+    '<p class="help">Les fichiers .css et .md du coffre sont listés. Un fichier .md doit contenir uniquement du CSS brut UTF-8, sans texte Markdown ni fence. Ce modèle est appliqué à la conversion automatique du panneau épuré et aux aperçus temporaires, sans modifier la note de style ni les documents PMD.</p>',
     '<label class="section-label">Langue par défaut pour les nouvelles conversions<input class="st-text-input" data-role="language" type="text" maxlength="20"></label>',
     '<div class="row"><button type="button" class="st-test-btn" data-action="save">Enregistrer les réglages</button><button type="button" class="st-test-btn" data-action="test">Tester le moteur</button><button type="button" class="st-test-btn" data-action="restore">Réutiliser le moteur intégré</button></div>',
     '<div data-role="status" class="status" role="status"></div>',
@@ -2712,6 +2720,7 @@ module.exports = {
     extractPmdCodeBlocks: extractPmdCodeBlocks,
     currentPmdContext: currentPmdContext,
     prepareTemporaryPmd: prepareTemporaryPmd,
+    prepareCurrentNotePmd: prepareCurrentNotePmd,
     defaultPdfPath: defaultPdfPath,
     savePdfToChosenPath: savePdfToChosenPath,
     renderPmdCodeBlock: renderPmdCodeBlock,

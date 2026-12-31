@@ -6,11 +6,11 @@ Edit **Portable Markdown (PMD)** files in Noteriv, render ` ```pmd ` fenced code
 
 - Render complete PMD documents inside ` ```pmd ` code blocks as full-width SVG pages in live preview, reading mode, and split view.
 - Switch between two sidebar panels in **Settings > Portable Markdown**:
-  - **Panneau épuré**, the default, with only a vault style selector (`.css` or raw-CSS `.md`), **Rafraîchir**, and **Sauvegarder**.
+  - **Panneau épuré**, the default, with only **Rafraîchir**. Opening it automatically converts the current note to a temporary PMD and opens the adjacent **Grand aperçu PMD**.
   - **Panneau détaillé**, with the full PMD editor, conversion, validation, layout, sidebar preview and an adjacent, resizable SVG preview panel, and export controls.
-- Work only on the current note in compact mode. The active PMD is temporary and is never edited manually in the panel.
-- Choose a default vault style file (`.css` or `.md` containing raw CSS) for code-block previews and the compact panel.
-- Export the active temporary PMD as PDF to a user-chosen location. The save dialog defaults to the current note's folder in the vault.
+- Work only on the current note in compact mode. The active PMD is temporary, is never edited manually, and no intermediate `.pmd` file is written.
+- Choose a default vault style file (`.css` or `.md` containing raw CSS) for code-block previews and automatic compact-panel conversion.
+- Export PDF from the detailed panel.
 - Find `.pmd`, `.css`, and `.md` files recursively, with no arbitrary 1,000-entry cutoff.
 - Create, edit, and save PMD documents in the detailed panel.
 - Apply a local `.css` or raw-CSS `.md` file to the current document's `%PMD:style` section without changing its body, metadata, assets, or layout section.
@@ -29,7 +29,7 @@ Edit **Portable Markdown (PMD)** files in Noteriv, render ` ```pmd ` fenced code
 
 - Noteriv desktop v4.10.0 or newer.
 - A `main.js` built with the official engine and fonts is recommended. Importing only `pmd.wasm` enables validation but does not provide the official fonts and default layout.
-- The compact panel, vault style selector, and native PDF save dialog are desktop features. Mobile has a reduced plugin sandbox and is not the target of version 0.5.4.
+- The compact panel, automatic adjacent preview, and vault style selector are desktop features. Mobile has a reduced plugin sandbox and is not the target of version 0.5.5.
 
 ## Installation
 
@@ -53,7 +53,7 @@ Noteriv downloads only `manifest.json` and `main.js` for community plugins. The 
 
 A `.md` style file must contain **only raw UTF-8 CSS**, without Markdown prose, headings, or code fences. This lets a Noteriv note serve as the shared default style for the compact panel and code-block previews. The style note itself is never changed.
 
-Saving a changed panel mode or default style replaces the sidebar registration and immediately remounts an open panel with the new settings. The saved `.css` or `.md` path is reloaded on the next plugin start. Existing code-block previews can then be updated with **Rafraîchir**.
+Saving a changed panel mode or default style replaces the sidebar registration and immediately remounts an open panel with the new settings. In compact mode, this automatically reconverts the current note and refreshes **Grand aperçu PMD**. The saved `.css` or `.md` path is reloaded on the next plugin start. Code-block previews use the default style when they are rendered again.
 
 ### Preview PMD inside a note
 
@@ -82,27 +82,19 @@ The processor affects editor rendering only. Noteriv's separate export and publi
 
 ### Use the compact panel
 
-The compact panel reads the note returned by `api.app.currentFile` at action time. If that main note has no PMD but a clicked or rendered PMD block remains visible in split view, it uses that block's note, identified by Noteriv's `data-note-path`. Detached blocks never make it fall back to a previously open note.
+Opening **Panneau épuré** immediately reads the note returned by `api.app.currentFile` and its live editor content.
 
-- The active PMD is the current `.pmd` document itself, or a ` ```pmd ` block in the current or active split Markdown note.
-- With several blocks, the active block is the last one clicked or rendered; otherwise the first block is used.
-- The CSS selector lists vault `.css` and raw-CSS `.md` files recursively. The initial value is the default style from Settings.
-- **Rafraîchir** re-reads the current note, or uses the latest rendered sources in the active split note, and updates only that note's rendered code-block previews with the selected CSS.
-- **Sauvegarder** prepares a fresh temporary PMD from the active block and the selected CSS, then exports its PDF.
+- A current `.pmd` document is used directly. A Markdown note is converted to PMD in memory.
+- The default `.css` or raw-CSS `.md` style from Settings is applied to this temporary copy. If the official engine reports a stale layout, it is recalculated in memory.
+- **Grand aperçu PMD** then opens automatically beside the compact panel. No intermediate document, `.pmd` file, or editor panel is created.
+- **Rafraîchir** is the only button. It reads the currently active note again, reconverts it if needed, and replaces the large preview.
+- Closing or replacing the compact panel closes its large preview.
 
-The selected CSS replaces `%PMD:style` at render or export time only. If the official engine reports a stale layout, the layout is recalculated in memory. The note, its code blocks, and any `.pmd` files are not modified. No temporary `.pmd` file is written to the vault.
+The source note, the style note, and existing `.pmd` files are never modified by this automatic workflow.
 
-### Save the PDF
+### Export PDF from the detailed panel
 
-On desktop, **Sauvegarder** opens Noteriv's native save dialog. The proposed path is:
-
-```text
-VAULT/<current-note-folder>/<current-note-name>.pdf
-```
-
-Choose another filename or location if needed, then confirm. The `.pdf` extension is added when missing. Cancelling writes nothing. The selected path is granted by Noteriv's save dialog before the binary PDF is written.
-
-If the native dialog or binary writer is unavailable, the plugin falls back to a browser PDF download. In that fallback, the browser controls the actual download folder.
+Use **Exporter PDF** in **Panneau détaillé**. The detailed panel requests a browser PDF download, so the browser controls the actual download folder. The compact panel has no PDF export button.
 
 ### Use the detailed panel
 
@@ -155,7 +147,7 @@ node --check main.js
 node --test tests/test.js
 ```
 
-The suite contains 47 tests. Without `pmd.wasm` and all five fonts, the three real-engine tests are explicitly skipped. A full build should run all 47 tests, including official engine validation, SVG generation, stale-layout detection, default-style code-block rendering, panel remounting, split-view refresh, adjacent SVG panel viewing and resizing, and confirmation that the note remains unchanged.
+The suite contains 48 tests. Without `pmd.wasm` and all five fonts, the three real-engine tests are explicitly skipped. A full build should run all 48 tests, including official engine validation, SVG generation, stale-layout detection, default-style code-block rendering, automatic compact-panel conversion and large-preview opening, refresh after a note change, panel remounting, adjacent SVG panel viewing and resizing, and confirmation that no intermediate file is written.
 
 To compile the official engine and fonts, run `./build-pmd-wasm.sh` with Git, Node.js, rustup, and network access available. See `build-pmd-wasm.sh` for the pinned official build steps. Run `node build.js` again after changing `src/main.template.js` and before publishing `main.js`.
 

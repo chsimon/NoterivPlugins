@@ -184,14 +184,14 @@ function createPanelHarness() {
 function createCompactPanelHarness() {
   const root = new FakeElement();
   const roles = {};
-  for (const name of ["compact-style", "status"]) {
-    const element = new FakeElement(name === "compact-style" ? "select" : "div");
+  for (const name of ["status"]) {
+    const element = new FakeElement("div");
     roles[name] = element;
     root.queries['[data-role="' + name + '"]'] = element;
   }
   const actions = {};
   const buttons = [];
-  for (const name of ["refresh", "save-pdf"]) {
+  for (const name of ["refresh"]) {
     const button = new FakeElement("button");
     button.dataset.action = name;
     actions[name] = button;
@@ -886,7 +886,7 @@ test("la sauvegarde demande confirmation avant d’écraser un changement extern
   assert.equal(plugin._test.draftKeys().includes("file:" + target), false);
 });
 
-test("le panneau épuré est le défaut et se limite aux trois contrôles demandés", async () => {
+test("le panneau épuré est le défaut et ne conserve que le bouton Rafraîchir", async () => {
   plugin.onUnload();
   env = createEnvironment();
   await plugin.onLoad(env.api);
@@ -896,15 +896,14 @@ test("le panneau épuré est le défaut et se limite aux trois contrôles demand
     defaultStyle: ""
   });
   assert.equal(env.panels.get("pmd-panel").title, "Panneau épuré");
-  assert.equal(env.panels.size, 1);
-  assert.equal(env.panels.has("pmd-large-preview"), false);
+  assert.equal(env.panels.size, 2);
+  assert.equal(env.panels.has("pmd-large-preview"), true);
   assert.equal(env.codeBlockProcessors.has("pmd"), true);
   const html = plugin._test.staticCompactPanelHtml();
-  assert.match(html, /data-role="compact-style"/);
   assert.match(html, /data-action="refresh">Rafraîchir/);
-  assert.match(html, /data-action="save-pdf">Sauvegarder/);
+  assert.equal((html.match(/<button/g) || []).length, 1);
   const controls = html.replace(/<style>[\s\S]*?<\/style>/, "");
-  assert.doesNotMatch(controls, /data-role="source"|data-role="files"|data-role="path"|type="file"|data-action="apply-style"|data-action="new"/);
+  assert.doesNotMatch(controls, /compact-style|save-pdf|data-role="source"|data-role="files"|data-role="path"|type="file"|data-action="apply-style"|data-action="new"|data-action="large-preview"/);
   const settings = plugin._test.staticSettingsHtml();
   assert.match(settings, /data-role="panel-mode"/);
   assert.match(settings, /data-role="default-style"/);
@@ -913,8 +912,74 @@ test("le panneau épuré est le défaut et se limite aux trois contrôles demand
   const harness = createCompactPanelHarness();
   plugin._test.renderPanel(harness.container);
   await settlePanel();
-  assert.deepEqual(Object.keys(harness.actions), ["refresh", "save-pdf"]);
-  assert.equal(harness.roles["compact-style"].children.length, 1);
+  assert.deepEqual(Object.keys(harness.actions), ["refresh"]);
+  assert.match(harness.roles.status.textContent, /Actualisation impossible/);
+  assert.match(harness.roles.status.textContent, /Note courante introuvable/);
+  assert.equal(env.files.has("Notes/Test.pmd"), false);
+});
+
+test("le panneau épuré convertit et ouvre le Grand aperçu automatiquement puis sur Rafraîchir", async () => {
+  plugin.onUnload();
+  const markdown = "# Titre initial\n\nTexte de la note.";
+  env = createEnvironment({
+    "Notes/Test.md": markdown,
+    "Styles/default.md": "body { font-size: 11pt; }\n",
+    ".noteriv/plugins/portable-markdown/config.json": JSON.stringify({
+      defaultLanguage: "fr",
+      panelMode: "compact",
+      defaultStyle: "Styles/default.md"
+    })
+  });
+  env.setEditorContent(markdown);
+  await plugin.onLoad(env.api);
+  const harness = createCompactPanelHarness();
+  const file = { info: { valid: true, title: "Titre", pages: 1, labels: ["1"] }, page: () => "<svg></svg>" };
+  const sources = [];
+  const styledSources = [];
+  const titles = [];
+  let openCalls = 0;
+  const cleanup = plugin._test.renderPanel(harness.container, {
+    prepareCurrentNotePmd: () => plugin._test.prepareCurrentNotePmd({
+      prepareTemporaryPmd: async (source, stylePath) => {
+        sources.push(source);
+        assert.equal(stylePath, "Styles/default.md");
+        const css = await plugin._test.readVaultStyle(stylePath);
+        const revised = plugin._test.replacePmdStyle(source, css);
+        styledSources.push(revised);
+        return { source: revised, file, stylePath };
+      }
+    }),
+    openLargePmdPreview: async (openedFile, title) => {
+      assert.equal(openedFile, file);
+      titles.push(title);
+      openCalls += 1;
+      return true;
+    }
+  });
+  await settlePanel();
+  assert.equal(openCalls, 1, "L'ouverture du panneau doit suffire à afficher le Grand aperçu");
+  assert.deepEqual(titles, ["Notes/Test.md"]);
+  assert.equal(sources.length, 1);
+  assert.match(sources[0], /Titre initial/);
+  assert.match(styledSources[0], /body \{ font-size: 11pt; \}/);
+  assert.match(harness.roles.status.textContent, /Note courante convertie/);
+  assert.match(harness.roles.status.textContent, /1 page\(s\) dans le Grand aperçu/);
+  assert.deepEqual(Object.keys(harness.actions), ["refresh"]);
+  assert.equal(env.files.get("Notes/Test.md"), markdown);
+  assert.equal(env.files.has("Notes/Test.pmd"), false);
+
+  const updated = "# Titre modifié\n\nNouveau texte.";
+  env.setEditorContent(updated);
+  await harness.actions.refresh.emit("click");
+  await settlePanel();
+  assert.equal(openCalls, 2);
+  assert.equal(sources.length, 2);
+  assert.match(sources[1], /Titre modifié/);
+  assert.match(sources[1], /Nouveau texte/);
+  assert.deepEqual(titles, ["Notes/Test.md", "Notes/Test.md"]);
+  assert.equal(env.files.get("Notes/Test.md"), markdown, "La note sur disque ne doit jamais être réécrite");
+  assert.equal(env.files.has("Notes/Test.pmd"), false);
+  cleanup();
 });
 
 test("les réglages persistent un style .md par défaut après rechargement et l’appliquent au panneau épuré", async () => {
@@ -933,7 +998,7 @@ test("les réglages persistent un style .md par défaut après rechargement et l
   assert.equal(saved.panelMode, "compact");
   assert.equal(saved.defaultStyle, "Styles/default.md");
   assert.equal(env.panels.get("pmd-panel").title, "Panneau épuré");
-  assert.equal(env.panels.has("pmd-large-preview"), false);
+  assert.equal(env.panels.has("pmd-large-preview"), true);
   assert.notEqual(env.panels.get("pmd-panel").render, previousRender, "PluginMount doit recevoir une nouvelle fonction render");
   assert.match(harness.roles.status.textContent, /Panneau épuré/);
   assert.equal(env.files.get("Styles/default.md"), "body { font-size: 11pt; }\n", "La note de style ne doit pas être modifiée");
@@ -942,12 +1007,18 @@ test("les réglages persistent un style .md par défaut après rechargement et l
   plugin.onUnload();
   await plugin.onLoad(env.api);
   assert.equal(plugin._test.getConfig().defaultStyle, "Styles/default.md");
-  const compact = createCompactPanelHarness();
-  const cleanupPanel = env.panels.get("pmd-panel").render(compact.container);
-  await settlePanel();
-  assert.equal(compact.roles["compact-style"].value, "Styles/default.md");
-  assert.equal(await plugin._test.readVaultStyle(compact.roles["compact-style"].value), "body { font-size: 11pt; }");
-  cleanupPanel();
+  assert.equal(env.panels.has("pmd-large-preview"), true);
+  env.setEditorContent("# Note rechargée\n\nTexte.");
+  const prepared = await plugin._test.prepareCurrentNotePmd({
+    prepareTemporaryPmd: async (source, stylePath) => ({
+      source,
+      file: { info: { valid: true, pages: 1 } },
+      stylePath
+    })
+  });
+  assert.equal(prepared.stylePath, "Styles/default.md");
+  assert.equal(prepared.converted, true);
+  assert.equal(await plugin._test.readVaultStyle(prepared.stylePath), "body { font-size: 11pt; }");
 });
 
 test("les styles .css et .md du vault sont listés et validés sans lecture hors coffre", async () => {
