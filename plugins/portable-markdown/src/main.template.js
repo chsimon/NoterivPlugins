@@ -24,14 +24,18 @@ var currentFileHint = null;
 var panelDrafts = Object.create(null);
 var lastPanelDraftKey = null;
 var draftSequence = 0;
+var pmdBlockRecords = [];
+var activePmdBlock = null;
+var pmdBlockSequence = 0;
 var CONFIG_PATH = ".noteriv/plugins/portable-markdown/config.json";
 var WASM_CACHE_PATH = ".noteriv/plugins/portable-markdown/pmd-wasm.base64";
+var PMD_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.4 2h13.5v14.4H5.4Z" stroke-width="2.93"/><path d="M8.7 9.8V5l2 2.4L12.7 5v4.8"/><path d="M3.6 12.9c-1 0-1.8.8-1.8 1.8v5.8c0 1 .8 1.8 1.8 1.8h16.9c1 0 1.8-.8 1.8-1.8v-5.8c0-1-.8-1.8-1.8-1.8" stroke-width="2.87"/></svg>';
 var SECTION_NAMES = ["meta", "body", "style", "asset", "layout", "form", "comments", "signature", "end"];
 var SECTION_RANK = { meta: 0, body: 1, style: 2, asset: 3, layout: 4, form: 5, comments: 6, signature: 7, end: 8 };
 var SINGLE_SECTIONS = { meta: true, body: true, style: true, layout: true, form: true, comments: true, signature: true, end: true };
 
 function defaultConfig() {
-  return { defaultLanguage: "fr" };
+  return { defaultLanguage: "fr", panelMode: "compact", defaultStyle: "" };
 }
 
 function problem(line, code, message) {
@@ -111,9 +115,17 @@ function currentNotePath(explicitPath) {
   return vaultRelativePath(candidate);
 }
 
-async function listPmdFiles() {
+function liveCurrentNotePath() {
+  // Le panneau épuré ne doit jamais retomber sur l'ancienne note mémorisée.
+  var liveFile = api && api.app ? api.app.currentFile : null;
+  if (liveFile && typeof liveFile !== "string") liveFile = liveFile.path || liveFile.filePath || null;
+  return vaultRelativePath(liveFile);
+}
+
+async function listVaultFiles(extension) {
   var found = [];
   var visited = 0;
+  var suffix = extension.toLowerCase();
   async function walk(dir) {
     var entries = await api.vault.list(dir || "");
     for (var i = 0; i < entries.length; i += 1) {
@@ -127,7 +139,7 @@ async function listPmdFiles() {
       if (isDirectory) {
         if ([".git", ".noteriv", "node_modules", ".trash"].includes(name)) continue;
         await walk(entryPath);
-      } else if (/\.pmd$/i.test(name)) {
+      } else if (name.toLowerCase().endsWith(suffix)) {
         found.push(entryPath);
       }
     }
@@ -135,6 +147,14 @@ async function listPmdFiles() {
   await walk("");
   found.sort(function(a, b) { return a.localeCompare(b); });
   return { files: found, visited: visited };
+}
+
+async function listPmdFiles() {
+  return listVaultFiles(".pmd");
+}
+
+async function listCssFiles() {
+  return listVaultFiles(".css");
 }
 
 async function uniquePath(desired) {
@@ -860,6 +880,11 @@ async function loadConfig() {
     if (raw) {
       var saved = JSON.parse(raw);
       if (typeof saved.defaultLanguage === "string") loaded.defaultLanguage = saved.defaultLanguage;
+      if (saved.panelMode === "detailed" || saved.panelMode === "compact") loaded.panelMode = saved.panelMode;
+      if (typeof saved.defaultStyle === "string" && saved.defaultStyle) {
+        var stylePath = normalizeRelativePath(saved.defaultStyle);
+        if (stylePath && /\.css$/i.test(stylePath)) loaded.defaultStyle = stylePath;
+      }
     }
   } catch (_) {}
   return loaded;
@@ -898,7 +923,7 @@ async function getWasmBytes() {
   // Un import explicite permet de remplacer le moteur intégré, par exemple
   // pour installer une version plus récente sans reconstruire main.js.
   if (cachedWasmBase64 == null) {
-    var cached = await api.vault.read(WASM_CACHE_PATH);
+    var cached = api && api.vault ? await api.vault.read(WASM_CACHE_PATH) : null;
     cachedWasmBase64 = cached ? cached.replace(/\s/g, "") : "";
   }
   if (cachedWasmBase64) {
@@ -975,6 +1000,7 @@ function actionError(action, error) {
     convert: "Conversion PMD impossible",
     "apply-style": "Application du style impossible",
     save: "Enregistrement impossible",
+    "save-pdf": "Export PDF impossible",
     preview: "Aperçu impossible",
     record: "Enregistrement de la mise en page impossible",
     recalculate: "Recalcul impossible",
@@ -994,6 +1020,341 @@ function formatProblems(problems) {
   return problems.slice(0, 12).map(function(item) {
     return "Ligne " + (item.line || "?") + " [" + (item.code || "erreur") + "] " + item.message;
   }).join("\n") + (problems.length > 12 ? "\n… et " + (problems.length - 12) + " autre(s)." : "");
+}
+
+async function readVaultStyle(stylePath) {
+  var relative = normalizeRelativePath(stylePath);
+  if (!relative || !/\.css$/i.test(relative)) throw new Error("Choisissez un fichier .css relatif au coffre.");
+  var css = await api.vault.read(relative);
+  if (css == null) throw new Error("Fichier CSS introuvable : " + relative);
+  if (new TextEncoder().encode(css).length > 2 * 1024 * 1024) {
+    throw new Error("Le fichier CSS est trop volumineux (maximum 2 Mo).");
+  }
+  return normalizeStyleCss(css);
+}
+
+function extractPmdCodeBlocks(text) {
+  if (typeof text !== "string") return [];
+  var lines = text.replace(/\r\n?/g, "\n").split("\n");
+  var blocks = [];
+  var open = null;
+  for (var index = 0; index < lines.length; index += 1) {
+    var line = lines[index];
+    if (!open) {
+      var match = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*pmd[ \t]*$/i);
+      if (match) {
+        open = {
+          character: match[1].charAt(0),
+          length: match[1].length,
+          startLine: index + 1,
+          sourceLines: []
+        };
+      }
+      continue;
+    }
+    var trimmed = line.trim();
+    var closing = trimmed.length >= open.length && trimmed.split("").every(function(character) {
+      return character === open.character;
+    });
+    if (closing) {
+      blocks.push({
+        source: open.sourceLines.join("\n") + "\n",
+        startLine: open.startLine,
+        endLine: index + 1,
+        index: blocks.length
+      });
+      open = null;
+    } else {
+      open.sourceLines.push(line);
+    }
+  }
+  if (open) {
+    blocks.push({
+      source: open.sourceLines.join("\n") + "\n",
+      startLine: open.startLine,
+      endLine: lines.length,
+      index: blocks.length
+    });
+  }
+  return blocks;
+}
+
+async function currentPmdContext() {
+  var path = liveCurrentNotePath();
+  if (!path) throw new Error("Ouvrez une note dans Noteriv avant d'utiliser le panneau épuré.");
+  var content = api.editor && typeof api.editor.getContent === "function" ? api.editor.getContent() : null;
+  if (content == null) content = await api.vault.read(path);
+  if (content == null) throw new Error("Note courante introuvable : " + path);
+  var direct = content.startsWith("%PMD-");
+  var blocks = direct ? [{
+    source: content,
+    startLine: 1,
+    endLine: content.split("\n").length,
+    index: 0
+  }] : extractPmdCodeBlocks(content);
+  if (!blocks.length) {
+    throw new Error("La note courante ne contient aucun bloc ```pmd ni document PMD.");
+  }
+  var records = pmdBlockRecords.filter(function(record) { return record.sourcePath === path; });
+  var activeIndex = 0;
+  if (activePmdBlock && activePmdBlock.sourcePath === path && activePmdBlock.blockIndex >= 0 && activePmdBlock.blockIndex < blocks.length) {
+    activeIndex = activePmdBlock.blockIndex;
+  }
+  return {
+    path: path,
+    content: content,
+    direct: direct,
+    blocks: blocks,
+    records: records,
+    activeIndex: activeIndex
+  };
+}
+
+async function prepareTemporaryPmd(source, stylePath) {
+  var original = parsePmd(source);
+  if (!original.valid) throw new Error("Structure PMD invalide :\n" + formatProblems(original.problems));
+  var revised = stylePath ? replacePmdStyle(source, await readVaultStyle(stylePath)) : source;
+  var local = parsePmd(revised);
+  if (!local.valid) throw new Error("Le PMD avec le style choisi est invalide :\n" + formatProblems(local.problems));
+  var file;
+  try {
+    file = await openOfficial(revised);
+  } catch (error) {
+    throw new Error(engineError(error));
+  }
+  if (!file.info.valid) throw new Error("Moteur officiel : PMD invalide.\n" + formatProblems(file.info.problems));
+  // Le PMD du panneau épuré est jetable : la mise en page est recalculée en
+  // mémoire si nécessaire, jamais réécrite dans la note ou dans un .pmd.
+  if (file.info.stale) {
+    try {
+      file = await openOfficial(file.recorded());
+    } catch (error) {
+      throw new Error("Recalcul de la mise en page temporaire impossible : " + (error.message || String(error)));
+    }
+    if (!file.info.valid) throw new Error("Mise en page temporaire invalide :\n" + formatProblems(file.info.problems));
+  }
+  return { source: revised, file: file, stylePath: stylePath || "" };
+}
+
+function defaultPdfPath(notePath) {
+  var relative = normalizeRelativePath(notePath || "note.md") || "note.md";
+  var stem = basename(relative).replace(/\.[^.]+$/, "") || "note";
+  var directory = dirname(relative);
+  var relativePdf = (directory ? directory + "/" : "") + stem + ".pdf";
+  var vaultPath = api && api.app && typeof api.app.vaultPath === "string"
+    ? api.app.vaultPath.replace(/\\/g, "/").replace(/\/+$/, "")
+    : "";
+  return vaultPath ? vaultPath + "/" + relativePdf : relativePdf;
+}
+
+async function savePdfToChosenPath(file, notePath, bridge) {
+  if (!file || !file.info || !file.info.valid) throw new Error("Le PMD actif ne produit pas un PDF valide.");
+  if (file.info.stale) throw new Error("La mise en page temporaire est obsolète. Rafraîchissez l'aperçu avant l'export.");
+  var bytes = file.pdf();
+  if (bytes instanceof ArrayBuffer) bytes = new Uint8Array(bytes);
+  else if (ArrayBuffer.isView(bytes) && !(bytes instanceof Uint8Array)) {
+    bytes = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
+  var defaultPath = defaultPdfPath(notePath);
+  // Le dialogue desktop accorde explicitement le chemin choisi à l'écriture
+  // binaire. À défaut, le téléchargement navigateur reste la solution de repli.
+  var native = bridge || (typeof window !== "undefined" ? window.electronAPI : null);
+  if (native && typeof native.saveFileDialog === "function" && typeof native.writeBinaryFile === "function") {
+    var chosen = await native.saveFileDialog(defaultPath);
+    if (!chosen) return { canceled: true, path: null, defaultPath: defaultPath, download: false };
+    var target = /\.pdf$/i.test(chosen) ? chosen : chosen + ".pdf";
+    var written = await native.writeBinaryFile(target, bytesToBase64(bytes));
+    if (!written) throw new Error("Écriture PDF refusée par Noteriv pour " + target + ".");
+    return { canceled: false, path: target, defaultPath: defaultPath, download: false };
+  }
+  if (typeof document === "undefined" || !document.body) {
+    throw new Error("La boîte d'enregistrement PDF n'est pas disponible dans cette version de Noteriv.");
+  }
+  var blob = new Blob([bytes], { type: "application/pdf" });
+  var url = URL.createObjectURL(blob);
+  var anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = basename(defaultPath);
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
+  return { canceled: false, path: defaultPath, defaultPath: defaultPath, download: true };
+}
+
+function comparablePmdSource(source) {
+  return String(source || "").replace(/\r\n?/g, "\n").replace(/\n+$/, "");
+}
+
+function guessPmdBlockIndex(sourcePath, source, preferredIndex) {
+  var preferred = Number.isInteger(preferredIndex) && preferredIndex >= 0 ? preferredIndex : -1;
+  if (!api || !api.editor || typeof api.editor.getContent !== "function") return Math.max(0, preferred);
+  var content = api.editor.getContent();
+  if (typeof content !== "string") return Math.max(0, preferred);
+  var blocks = extractPmdCodeBlocks(content);
+  var used = pmdBlockRecords.filter(function(record) {
+    return record.sourcePath === (sourcePath || "");
+  }).map(function(record) { return record.blockIndex; });
+  var firstMatch = -1;
+  for (var index = 0; index < blocks.length; index += 1) {
+    if (comparablePmdSource(blocks[index].source) !== comparablePmdSource(source)) continue;
+    if (firstMatch < 0) firstMatch = index;
+    if (!used.includes(index)) return index;
+  }
+  if (preferred >= 0 && preferred < blocks.length && !used.includes(preferred)) return preferred;
+  if (firstMatch >= 0) return firstMatch;
+  for (var fallback = 0; fallback < blocks.length; fallback += 1) {
+    if (!used.includes(fallback)) return fallback;
+  }
+  return Math.max(0, preferred);
+}
+
+function revokePmdBlockUrls(record) {
+  record.urls.forEach(function(url) { URL.revokeObjectURL(url); });
+  record.urls = [];
+}
+
+function cleanupPmdBlockRecord(record) {
+  if (!record) return;
+  record.token += 1;
+  revokePmdBlockUrls(record);
+  if (record.element && record.listener && typeof record.element.removeEventListener === "function") {
+    record.element.removeEventListener("click", record.listener);
+  }
+  pmdBlockRecords = pmdBlockRecords.filter(function(candidate) { return candidate !== record; });
+  if (activePmdBlock === record) activePmdBlock = null;
+  record.file = null;
+}
+
+function renderPmdBlockPages(record) {
+  var file = record.file;
+  record.pages.replaceChildren();
+  record.pages.hidden = false;
+  record.status.className = "status ok";
+  record.status.textContent = (file.info.title || "Document PMD") + " : " + file.info.pages + " page(s), " + (record.stylePath || "style du document") + ".";
+  for (var index = 0; index < file.info.pages; index += 1) {
+    var label = document.createElement("div");
+    label.className = "label";
+    label.textContent = "Page " + ((file.info.labels && file.info.labels[index]) || index + 1);
+    var image = document.createElement("img");
+    image.className = "page";
+    image.alt = "Page " + (index + 1) + " du document PMD";
+    var blob = new Blob([file.page(index)], { type: "image/svg+xml" });
+    var url = URL.createObjectURL(blob);
+    record.urls.push(url);
+    image.src = url;
+    record.pages.append(label, image);
+  }
+}
+
+async function updatePmdBlockRecord(record, source, stylePath) {
+  var token = ++record.token;
+  revokePmdBlockUrls(record);
+  record.pages.replaceChildren();
+  record.file = null;
+  record.preparedSource = "";
+  record.source = source;
+  record.stylePath = stylePath || "";
+  record.status.className = "status";
+  record.status.textContent = "Rendu PMD…";
+  try {
+    var prepared = await prepareTemporaryPmd(source, stylePath);
+    if (token !== record.token) return null;
+    record.file = prepared.file;
+    record.preparedSource = prepared.source;
+    renderPmdBlockPages(record);
+    return prepared;
+  } catch (error) {
+    if (token !== record.token) return null;
+    record.pages.replaceChildren();
+    record.status.className = "status error";
+    record.status.textContent = "Aperçu PMD impossible :\n" + (error.message || String(error));
+    return null;
+  }
+}
+
+function renderPmdCodeBlock(source, el, ctx) {
+  var previous = pmdBlockRecords.find(function(record) { return record.element === el; });
+  var previousIndex = previous ? previous.blockIndex : -1;
+  if (previous) cleanupPmdBlockRecord(previous);
+  if (typeof document === "undefined") {
+    el.textContent = "L'aperçu PMD nécessite l'interface desktop de Noteriv.";
+    return function() {};
+  }
+  el.replaceChildren();
+  var root = document.createElement("div");
+  root.className = "nr-pmd nr-pmd-block";
+  var style = document.createElement("style");
+  style.textContent = pluginStyles() + [
+    '.nr-pmd-block{width:100%;padding:8px 0}',
+    '.nr-pmd-block .pages{width:100%;max-height:none;overflow:visible;padding:0}',
+    '.nr-pmd-block .page{width:100%;max-width:100%;height:auto;box-shadow:none}'
+  ].join("");
+  var status = document.createElement("div");
+  status.className = "status";
+  status.setAttribute && status.setAttribute("role", "status");
+  var pages = document.createElement("div");
+  pages.className = "pages";
+  root.append(style, status, pages);
+  el.append(root);
+  var sourcePath = ctx && ctx.sourcePath ? vaultRelativePath(ctx.sourcePath) : liveCurrentNotePath();
+  var record = {
+    id: ++pmdBlockSequence,
+    element: el,
+    root: root,
+    status: status,
+    pages: pages,
+    sourcePath: sourcePath || "",
+    source: source,
+    preparedSource: "",
+    blockIndex: guessPmdBlockIndex(sourcePath, source, previousIndex),
+    stylePath: config ? config.defaultStyle : "",
+    file: null,
+    urls: [],
+    token: 0,
+    listener: null
+  };
+  record.listener = function() { activePmdBlock = record; };
+  if (typeof el.addEventListener === "function") el.addEventListener("click", record.listener);
+  pmdBlockRecords.push(record);
+  activePmdBlock = record;
+  updatePmdBlockRecord(record, source, record.stylePath);
+  return function() { cleanupPmdBlockRecord(record); };
+}
+
+async function refreshCurrentNotePmdBlocks(stylePath) {
+  var context = await currentPmdContext();
+  if (context.direct) return context;
+  var used = [];
+  var updated = [];
+  for (var recordIndex = 0; recordIndex < context.records.length; recordIndex += 1) {
+    var record = context.records[recordIndex];
+    var blockIndex = record.blockIndex;
+    if (blockIndex < 0 || blockIndex >= context.blocks.length || used.includes(blockIndex)) blockIndex = -1;
+    if (blockIndex < 0) {
+      for (var candidate = 0; candidate < context.blocks.length; candidate += 1) {
+        if (used.includes(candidate)) continue;
+        if (comparablePmdSource(context.blocks[candidate].source) === comparablePmdSource(record.source)) {
+          blockIndex = candidate;
+          break;
+        }
+      }
+    }
+    if (blockIndex < 0) {
+      for (var fallback = 0; fallback < context.blocks.length; fallback += 1) {
+        if (!used.includes(fallback)) { blockIndex = fallback; break; }
+      }
+    }
+    if (blockIndex < 0) continue;
+    used.push(blockIndex);
+    record.blockIndex = blockIndex;
+    await updatePmdBlockRecord(record, context.blocks[blockIndex].source, stylePath);
+    updated.push(record);
+  }
+  if (updated.length && !updated.includes(activePmdBlock)) activePmdBlock = updated[0];
+  if (activePmdBlock && updated.includes(activePmdBlock)) context.activeIndex = activePmdBlock.blockIndex;
+  context.records = updated;
+  return context;
 }
 
 async function convertCurrentToPmd(explicitPath, reporter) {
@@ -1023,7 +1384,7 @@ async function convertCurrentToPmd(explicitPath, reporter) {
     if (!ok) throw new Error("Écriture refusée par Noteriv.");
     if (converted.warnings.length) console.warn("PMD conversion:", converted.warnings);
     var panelError = null;
-    if (activePanel) {
+    if (activePanel && activePanel.mode === "detailed") {
       try {
         await activePanel.refresh();
         if (activePanel.load) await activePanel.load(target);
@@ -1066,8 +1427,8 @@ async function validateCurrent() {
 }
 
 async function extractPanelMarkdown() {
-  if (!activePanel) {
-    showNotice("Ouvrez d'abord le panneau Portable Markdown et chargez un document.");
+  if (!activePanel || activePanel.mode === "compact" || typeof activePanel.extractMarkdown !== "function") {
+    showNotice("L'extraction Markdown est disponible dans le panneau détaillé.");
     return;
   }
   try {
@@ -1193,7 +1554,7 @@ function staticPanelHtml() {
   ].join("");
 }
 
-function makePanel(container) {
+function makeDetailedPanel(container) {
   container.innerHTML = staticPanelHtml();
   var root = container.querySelector(".nr-pmd");
   var elements = {
@@ -1668,6 +2029,7 @@ function makePanel(container) {
   refresh().catch(function(error) { say("Actualisation impossible : " + error.message, "error"); });
 
   var controller = {
+    mode: "detailed",
     refresh: refresh,
     load: load,
     applyStyle: applyStyle,
@@ -1688,9 +2050,144 @@ function makePanel(container) {
   activePanel = controller;
   return controller;
 }
+function staticCompactPanelHtml() {
+  return [
+    '<div class="nr-pmd nr-pmd-compact">',
+    '<style>', pluginStyles(), '</style>',
+    '<label class="section-label">Style CSS<select class="st-select" data-role="compact-style" aria-label="Style CSS des aperçus PMD"></select></label>',
+    '<div class="row"><button type="button" class="st-test-btn" data-action="refresh">Rafraîchir</button><button type="button" class="st-test-btn" data-action="save-pdf">Sauvegarder</button></div>',
+    '<div data-role="status" class="status" role="status">Note courante uniquement. Le PMD actif est temporaire.</div>',
+    '</div>'
+  ].join("");
+}
+
+function fillStyleSelect(select, files, selected, emptyLabel) {
+  select.replaceChildren();
+  var empty = document.createElement("option");
+  empty.value = "";
+  empty.textContent = emptyLabel;
+  select.append(empty);
+  files.forEach(function(path) {
+    var option = document.createElement("option");
+    option.value = path;
+    option.textContent = path;
+    select.append(option);
+  });
+  select.value = selected && files.includes(selected) ? selected : "";
+  return select.value;
+}
+
+function makeCompactPanel(container) {
+  container.innerHTML = staticCompactPanelHtml();
+  var root = container.querySelector(".nr-pmd");
+  var elements = {
+    style: root.querySelector('[data-role="compact-style"]'),
+    status: root.querySelector('[data-role="status"]')
+  };
+  var state = { busy: false, token: 0 };
+
+  function say(message, kind) {
+    elements.status.textContent = message;
+    elements.status.className = "status" + (kind ? " " + kind : "");
+  }
+
+  function setBusy(value) {
+    state.busy = value;
+    root.querySelectorAll("button").forEach(function(button) { button.disabled = value; });
+    elements.style.disabled = value;
+  }
+
+  async function populateStyles() {
+    var result = await listCssFiles();
+    fillStyleSelect(elements.style, result.files, config.defaultStyle, "Style propre au document PMD");
+  }
+
+  async function refresh() {
+    await styleOptionsReady;
+    var stylePath = elements.style.value;
+    var context = await refreshCurrentNotePmdBlocks(stylePath);
+    var rendered = context.records.filter(function(record) { return Boolean(record.file); }).length;
+    var failed = context.records.length - rendered;
+    var subject = context.direct ? "Document PMD courant" : "Bloc PMD " + (context.activeIndex + 1) + " sur " + context.blocks.length;
+    say(subject + " : " + rendered + " aperçu(s) à jour" + (failed ? ", " + failed + " en erreur" : "") + ". Note et fichiers PMD inchangés.", failed ? "error" : "ok");
+    return context;
+  }
+
+  async function savePdf() {
+    await styleOptionsReady;
+    var context = await currentPmdContext();
+    var block = context.blocks[context.activeIndex];
+    var prepared = await prepareTemporaryPmd(block.source, elements.style.value);
+    var result = await savePdfToChosenPath(prepared.file, context.path);
+    if (result.canceled) {
+      say("Export PDF annulé. La note et les fichiers PMD sont inchangés.");
+      return null;
+    }
+    say((result.download ? "Téléchargement PDF demandé : " : "PDF enregistré : ") + result.path + ". PMD temporaire, note inchangée.", "ok");
+    showNotice((result.download ? "Téléchargement PDF demandé : " : "PDF enregistré : ") + result.path, 7000);
+    return result;
+  }
+
+  async function run(action) {
+    if (state.busy) return;
+    setBusy(true);
+    var token = ++state.token;
+    try {
+      if (action === "refresh") await refresh();
+      else if (action === "save-pdf") await savePdf();
+    } catch (error) {
+      if (token === state.token) say(actionError(action, error), "error");
+    } finally {
+      if (token === state.token) setBusy(false);
+    }
+  }
+
+  root.querySelectorAll("[data-action]").forEach(function(button) {
+    button.addEventListener("click", function() { run(button.dataset.action); });
+  });
+  elements.style.addEventListener("change", function() {
+    say("Style sélectionné : " + (elements.style.value || "style du document") + ". Cliquez sur Rafraîchir pour actualiser les aperçus.");
+  });
+  var styleOptionsReady = populateStyles().catch(function(error) {
+    say("Styles CSS impossibles à lister : " + error.message, "error");
+  });
+
+  var controller = {
+    mode: "compact",
+    refresh: refresh,
+    savePdf: savePdf,
+    getSource: function() {
+      return activePmdBlock ? (activePmdBlock.preparedSource || activePmdBlock.source) : "";
+    },
+    getDirty: function() { return false; },
+    cleanup: function() {
+      state.token += 1;
+      container.innerHTML = "";
+      if (activePanel === controller) activePanel = null;
+    }
+  };
+  activePanel = controller;
+  return controller;
+}
+
+function panelTitle() {
+  return config && config.panelMode === "detailed" ? "Panneau détaillé" : "Panneau épuré";
+}
+
+function registerSidebarPanel() {
+  if (!api) return;
+  if (panelCleanup) {
+    var cleanup = panelCleanup;
+    panelCleanup = null;
+    cleanup();
+  }
+  api.ui.removeSidebarPanel("pmd-panel");
+  api.ui.addSidebarPanel({ id: "pmd-panel", title: panelTitle(), icon: PMD_ICON, render: renderPanel });
+}
+
 function renderPanel(container) {
   if (panelCleanup) panelCleanup();
-  var controller = makePanel(container);
+  var controller = config && config.panelMode === "detailed" ? makeDetailedPanel(container) : makeCompactPanel(container);
   panelCleanup = controller.cleanup;
   return controller.cleanup;
 }
@@ -1704,6 +2201,8 @@ function staticSettingsHtml() {
     '<p data-role="engine-status" class="engine-status"></p>',
     '<label class="section-label">Importer le moteur officiel <code>pmd.wasm</code><input class="st-text-input" data-role="engine-file" type="file" accept=".wasm,application/wasm"></label>',
     '<p class="help">Si le moteur n’est pas déjà intégré au plugin, téléchargez <code>pmd.wasm</code> depuis <code>https://portablemarkdown.com/pmd.wasm</code>, puis importez-le ici. Il sera conservé en Base64 dans le coffre et restera disponible hors ligne après un redémarrage. Un moteur importé reste prioritaire jusqu’à ce que vous restauriez le moteur intégré.</p>',
+    '<label class="section-label">Panneau latéral<select class="st-select" data-role="panel-mode"><option value="detailed">Panneau détaillé</option><option value="compact" selected>Panneau épuré (par défaut)</option></select></label>',
+    '<label class="section-label">Style CSS par défaut pour les aperçus et le panneau épuré<select class="st-select" data-role="default-style"><option value="">Style propre à chaque document PMD</option></select></label>',
     '<label class="section-label">Langue par défaut pour les nouvelles conversions<input class="st-text-input" data-role="language" type="text" maxlength="20"></label>',
     '<div class="row"><button type="button" class="st-test-btn" data-action="save">Enregistrer les réglages</button><button type="button" class="st-test-btn" data-action="test">Tester le moteur</button><button type="button" class="st-test-btn" data-action="restore">Réutiliser le moteur intégré</button></div>',
     '<div data-role="status" class="status" role="status"></div>',
@@ -1716,11 +2215,19 @@ function renderSettings(container) {
   var engineFile = container.querySelector('[data-role="engine-file"]');
   var engineStatus = container.querySelector('[data-role="engine-status"]');
   var language = container.querySelector('[data-role="language"]');
+  var panelMode = container.querySelector('[data-role="panel-mode"]');
+  var defaultStyle = container.querySelector('[data-role="default-style"]');
   var status = container.querySelector('[data-role="status"]');
   engineStatus.textContent = EMBEDDED_PMD_WASM_BASE64
     ? "Moteur officiel intégré au plugin." + (EMBEDDED_PMD_WASM_SHA256 ? " SHA-256 : " + EMBEDDED_PMD_WASM_SHA256 : "")
     : "Moteur non intégré : importez pmd.wasm ci-dessous, ou utilisez un moteur déjà importé.";
   language.value = config.defaultLanguage;
+  panelMode.value = config.panelMode;
+  var styleOptionsReady = listCssFiles().then(function(result) {
+    fillStyleSelect(defaultStyle, result.files, config.defaultStyle, "Style propre à chaque document PMD");
+  }).catch(function(error) {
+    status.textContent = "Styles CSS impossibles à lister : " + error.message;
+  });
   engineFile.addEventListener("change", async function() {
     var file = engineFile.files && engineFile.files[0];
     if (!file) return;
@@ -1734,10 +2241,16 @@ function renderSettings(container) {
   });
   container.querySelector('[data-action="save"]').addEventListener("click", async function() {
     try {
+      await styleOptionsReady;
       if (language.value && !validLanguage(language.value)) throw new Error("Balise de langue invalide.");
+      var previousMode = config.panelMode;
+      var previousStyle = config.defaultStyle;
       config.defaultLanguage = language.value;
+      config.panelMode = panelMode.value === "detailed" ? "detailed" : "compact";
+      config.defaultStyle = defaultStyle.value;
       await saveConfig();
-      status.textContent = "Réglages enregistrés.";
+      if (previousMode !== config.panelMode || previousStyle !== config.defaultStyle) registerSidebarPanel();
+      status.textContent = "Réglages enregistrés. Panneau : " + panelTitle() + ".";
     } catch (error) { status.textContent = error.message; }
   });
   container.querySelector('[data-action="test"]').addEventListener("click", async function() {
@@ -1765,16 +2278,21 @@ module.exports = {
   onLoad: async function(pluginApi) {
     api = pluginApi;
     currentFileHint = null;
-    rememberCurrentFile(api.app.currentFile);
+    config = defaultConfig();
+    if (api.app) rememberCurrentFile(api.app.currentFile);
+    if (api.vault) config = await loadConfig();
+    if (api.markdown && typeof api.markdown.registerCodeBlockProcessor === "function") {
+      api.markdown.registerCodeBlockProcessor("pmd", renderPmdCodeBlock);
+    }
+    var desktop = api.vault && api.events && api.editor && api.ui && typeof api.ui.addSidebarPanel === "function";
+    if (!desktop) return;
     api.events.on("file-open", rememberCurrentFile);
     api.events.on("file-save", rememberCurrentFile);
-    config = await loadConfig();
-    api.ui.addCommand({ id: "convert-current", name: "PMD: Convertir la note courante en .pmd", icon: "⎙", callback: function() { return convertCurrentToPmd(); } });
+    api.ui.addCommand({ id: "convert-current", name: "PMD: Convertir la note courante en .pmd", icon: PMD_ICON, callback: function() { return convertCurrentToPmd(); } });
     api.ui.addCommand({ id: "validate-current", name: "PMD: Valider le document courant", icon: "checkmark", callback: validateCurrent });
     api.ui.addCommand({ id: "insert-template", name: "PMD: Insérer un modèle de document", icon: "add", callback: insertTemplate });
     api.ui.addCommand({ id: "extract-panel", name: "PMD: Extraire le document du panneau en Markdown", icon: "download", callback: extractPanelMarkdown });
-    // Noteriv dessine les icônes courtes comme du texte ; un nom comme "printer" serait remplacé par un glyphe générique.
-    api.ui.addSidebarPanel({ id: "pmd-panel", title: "Portable Markdown", icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.4 2h13.5v14.4H5.4Z" stroke-width="2.93"/><path d="M8.7 9.8V5l2 2.4L12.7 5v4.8"/><path d="M3.6 12.9c-1 0-1.8.8-1.8 1.8v5.8c0 1 .8 1.8 1.8 1.8h16.9c1 0 1.8-.8 1.8-1.8v-5.8c0-1-.8-1.8-1.8-1.8" stroke-width="2.87"/></svg>`, render: renderPanel });
+    registerSidebarPanel();
     api.ui.addSettingsTab({ id: "pmd-settings", name: "Portable Markdown", render: renderSettings });
   },
 
@@ -1783,16 +2301,27 @@ module.exports = {
     if (panelCleanup) panelCleanup();
     panelCleanup = null;
     activePanel = null;
+    pmdBlockRecords.slice().forEach(cleanupPmdBlockRecord);
+    activePmdBlock = null;
     currentFileHint = null;
     if (api) {
-      api.events.off("file-open", rememberCurrentFile);
-      api.events.off("file-save", rememberCurrentFile);
-      api.ui.removeSidebarPanel("pmd-panel");
-      api.ui.removeSettingsTab("pmd-settings");
-      api.ui.removeCommand("convert-current");
-      api.ui.removeCommand("validate-current");
-      api.ui.removeCommand("insert-template");
-      api.ui.removeCommand("extract-panel");
+      if (api.events) {
+        api.events.off("file-open", rememberCurrentFile);
+        api.events.off("file-save", rememberCurrentFile);
+      }
+      if (api.markdown && typeof api.markdown.unregisterCodeBlockProcessor === "function") {
+        api.markdown.unregisterCodeBlockProcessor("pmd");
+      }
+      if (api.ui) {
+        if (typeof api.ui.removeSidebarPanel === "function") api.ui.removeSidebarPanel("pmd-panel");
+        if (typeof api.ui.removeSettingsTab === "function") api.ui.removeSettingsTab("pmd-settings");
+        if (typeof api.ui.removeCommand === "function") {
+          api.ui.removeCommand("convert-current");
+          api.ui.removeCommand("validate-current");
+          api.ui.removeCommand("insert-template");
+          api.ui.removeCommand("extract-panel");
+        }
+      }
     }
     api = null;
     config = null;
@@ -1809,6 +2338,17 @@ module.exports = {
     parseFlowList: parseFlowList,
     engineCompatibilityWarnings: engineCompatibilityWarnings,
     listPmdFiles: listPmdFiles,
+    listCssFiles: listCssFiles,
+    readVaultStyle: readVaultStyle,
+    extractPmdCodeBlocks: extractPmdCodeBlocks,
+    currentPmdContext: currentPmdContext,
+    prepareTemporaryPmd: prepareTemporaryPmd,
+    defaultPdfPath: defaultPdfPath,
+    savePdfToChosenPath: savePdfToChosenPath,
+    renderPmdCodeBlock: renderPmdCodeBlock,
+    refreshCurrentNotePmdBlocks: refreshCurrentNotePmdBlocks,
+    defaultConfig: defaultConfig,
+    getConfig: function() { return Object.assign({}, config); },
     normalizeTables: normalizeTables,
     normalizeRelativePath: normalizeRelativePath,
     replaceExtension: replaceExtension,
@@ -1827,15 +2367,20 @@ module.exports = {
     readStyleFile: readStyleFile,
     hasDefaultLayout: hasDefaultLayout,
     staticPanelHtml: staticPanelHtml,
+    staticCompactPanelHtml: staticCompactPanelHtml,
     staticSettingsHtml: staticSettingsHtml,
+    renderSettings: renderSettings,
     convertCurrentToPmd: convertCurrentToPmd,
     insertTemplate: insertTemplate,
     actionError: actionError,
     formatWarnings: formatWarnings,
     currentNotePath: currentNotePath,
+    liveCurrentNotePath: liveCurrentNotePath,
     rememberCurrentFile: rememberCurrentFile,
     vaultRelativePath: vaultRelativePath,
     renderPanel: renderPanel,
+    pmdBlockCount: function() { return pmdBlockRecords.length; },
+    activePmdBlockIndex: function() { return activePmdBlock ? activePmdBlock.blockIndex : -1; },
     resetDrafts: function() {
       panelDrafts = Object.create(null);
       lastPanelDraftKey = null;

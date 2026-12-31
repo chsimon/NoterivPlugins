@@ -11,6 +11,7 @@ function createEnvironment(initialFiles = {}) {
   const commands = new Map();
   const panels = new Map();
   const settings = new Map();
+  const codeBlockProcessors = new Map();
   const notices = [];
   let editorContent = null;
 
@@ -57,12 +58,15 @@ function createEnvironment(initialFiles = {}) {
       replaceSelection: (content) => { editorContent = content; },
       getCursorPosition: () => ({ line: 0, ch: 0 })
     },
-    markdown: { registerCodeBlockProcessor: () => {}, unregisterCodeBlockProcessor: () => {} },
-    app: { version: "4.7.0", vaultPath: "/vault", currentFile: "Notes/Test.md" }
+    markdown: {
+      registerCodeBlockProcessor: (language, processor) => codeBlockProcessors.set(language, processor),
+      unregisterCodeBlockProcessor: (language) => codeBlockProcessors.delete(language)
+    },
+    app: { version: "4.10.0", vaultPath: "/vault", currentFile: "Notes/Test.md" }
   };
 
   return {
-    api, files, commands, panels, settings, notices,
+    api, files, commands, panels, settings, codeBlockProcessors, notices,
     setEditorContent: (content) => { editorContent = content; }
   };
 }
@@ -84,6 +88,10 @@ class FakeElement {
   addEventListener(type, listener) {
     (this.listeners[type] || (this.listeners[type] = [])).push(listener);
   }
+  removeEventListener(type, listener) {
+    this.listeners[type] = (this.listeners[type] || []).filter((candidate) => candidate !== listener);
+  }
+  setAttribute(name, value) { this[name] = value; }
   async emit(type) {
     for (const listener of this.listeners[type] || []) await listener({ target: this });
   }
@@ -145,6 +153,71 @@ function createPanelHarness() {
   return { container, root, roles, actions, accept, cancel };
 }
 
+function createCompactPanelHarness() {
+  const root = new FakeElement();
+  const roles = {};
+  for (const name of ["compact-style", "status"]) {
+    const element = new FakeElement(name === "compact-style" ? "select" : "div");
+    roles[name] = element;
+    root.queries['[data-role="' + name + '"]'] = element;
+  }
+  const actions = {};
+  const buttons = [];
+  for (const name of ["refresh", "save-pdf"]) {
+    const button = new FakeElement("button");
+    button.dataset.action = name;
+    actions[name] = button;
+    buttons.push(button);
+  }
+  root.querySelectorAll = (selector) => selector === "button" ? buttons : selector === "[data-action]" ? Object.values(actions) : [];
+  const container = {
+    _innerHTML: "",
+    querySelector: (selector) => selector === ".nr-pmd" ? root : null
+  };
+  Object.defineProperty(container, "innerHTML", {
+    get() { return this._innerHTML; },
+    set(value) { this._innerHTML = value; }
+  });
+  global.document = {
+    createElement: (tagName) => new FakeElement(tagName),
+    body: new FakeElement("body")
+  };
+  return { container, root, roles, actions };
+}
+
+function createSettingsHarness() {
+  const roles = {};
+  for (const name of ["engine-file", "engine-status", "language", "panel-mode", "default-style", "status"]) {
+    const element = new FakeElement(name === "engine-file" ? "input" : name.includes("style") || name === "panel-mode" ? "select" : "div");
+    roles[name] = element;
+  }
+  roles["engine-file"].files = [];
+  const actions = {};
+  for (const name of ["save", "test", "restore"]) {
+    const button = new FakeElement("button");
+    button.dataset.action = name;
+    actions[name] = button;
+  }
+  const container = {
+    _innerHTML: "",
+    querySelector(selector) {
+      const role = selector.match(/^\[data-role="([^"]+)"\]$/)?.[1];
+      if (role) return roles[role] || null;
+      const action = selector.match(/^\[data-action="([^"]+)"\]$/)?.[1];
+      return action ? actions[action] || null : null;
+    }
+  };
+  Object.defineProperty(container, "innerHTML", {
+    get() { return this._innerHTML; },
+    set(value) { this._innerHTML = value; }
+  });
+  global.document = {
+    createElement: (tagName) => new FakeElement(tagName),
+    body: new FakeElement("body")
+  };
+  return { container, roles, actions };
+}
+
 async function loadPanelFile(target, source) {
   env.files.set(target, source);
   const harness = createPanelHarness();
@@ -166,7 +239,15 @@ function localCssFile(name, content) {
 let env;
 
 test.beforeEach(async () => {
-  env = createEnvironment();
+  // Les anciens tests du panneau complet restent explicites ; des tests dédiés
+  // vérifient séparément que le panneau épuré est bien le défaut.
+  env = createEnvironment({
+    ".noteriv/plugins/portable-markdown/config.json": JSON.stringify({
+      defaultLanguage: "fr",
+      panelMode: "detailed",
+      defaultStyle: ""
+    })
+  });
   await plugin.onLoad(env.api);
   plugin._test.resetDrafts();
 });
@@ -174,6 +255,7 @@ test.beforeEach(async () => {
 test.afterEach(() => {
   plugin.onUnload();
   delete global.document;
+  delete global.window;
 });
 
 test("le fichier PMD minimal officiel est structurellement valide", () => {
@@ -375,8 +457,12 @@ test("Noteriv enregistre les commandes et la commande convertit sans écraser", 
 });
 
 test("l’icône et les styles du panneau suivent les conventions de Noteriv", () => {
-  assert.equal(env.panels.get("pmd-panel").icon, "⎙");
-  assert.ok(Array.from(env.panels.get("pmd-panel").icon).length <= 2, "Noteriv doit afficher l’icône comme du texte");
+  const panel = env.panels.get("pmd-panel");
+  assert.match(panel.icon, /^<svg[\s>]/);
+  assert.match(panel.icon, /stroke="currentColor"/);
+  assert.equal(panel.title, "Panneau détaillé");
+  assert.equal(env.commands.get("convert-current").icon, panel.icon);
+  assert.equal(env.codeBlockProcessors.has("pmd"), true);
   const html = plugin._test.staticPanelHtml() + plugin._test.staticSettingsHtml();
   assert.match(html, /font-family:var\(--text-font/);
   assert.match(html, /font-size:13px/);
@@ -651,6 +737,239 @@ test("la sauvegarde demande confirmation avant d’écraser un changement extern
   assert.match(env.files.get(target), /Brouillon/);
   assert.equal(harness.roles.confirm.hidden, true);
   assert.equal(plugin._test.draftKeys().includes("file:" + target), false);
+});
+
+test("le panneau épuré est le défaut et se limite aux trois contrôles demandés", async () => {
+  plugin.onUnload();
+  env = createEnvironment();
+  await plugin.onLoad(env.api);
+  assert.deepEqual(plugin._test.getConfig(), {
+    defaultLanguage: "fr",
+    panelMode: "compact",
+    defaultStyle: ""
+  });
+  assert.equal(env.panels.get("pmd-panel").title, "Panneau épuré");
+  assert.equal(env.codeBlockProcessors.has("pmd"), true);
+  const html = plugin._test.staticCompactPanelHtml();
+  assert.match(html, /data-role="compact-style"/);
+  assert.match(html, /data-action="refresh">Rafraîchir/);
+  assert.match(html, /data-action="save-pdf">Sauvegarder/);
+  const controls = html.replace(/<style>[\s\S]*?<\/style>/, "");
+  assert.doesNotMatch(controls, /data-role="source"|data-role="files"|data-role="path"|type="file"|data-action="apply-style"|data-action="new"/);
+  const settings = plugin._test.staticSettingsHtml();
+  assert.match(settings, /data-role="panel-mode"/);
+  assert.match(settings, /data-role="default-style"/);
+  assert.match(settings, /value="compact" selected>Panneau épuré \(par défaut\)/);
+
+  const harness = createCompactPanelHarness();
+  plugin._test.renderPanel(harness.container);
+  await settlePanel();
+  assert.deepEqual(Object.keys(harness.actions), ["refresh", "save-pdf"]);
+  assert.equal(harness.roles["compact-style"].children.length, 1);
+});
+
+test("les réglages persistent le mode et le style par défaut puis changent le panneau", async () => {
+  env.files.set("Styles/default.css", "body { font-size: 11pt; }\n");
+  const harness = createSettingsHarness();
+  const cleanup = plugin._test.renderSettings(harness.container);
+  await settlePanel();
+  assert.equal(harness.roles["default-style"].children.length, 2);
+  harness.roles["panel-mode"].value = "compact";
+  harness.roles["default-style"].value = "Styles/default.css";
+  await harness.actions.save.emit("click");
+  await settlePanel();
+  const saved = JSON.parse(env.files.get(".noteriv/plugins/portable-markdown/config.json"));
+  assert.equal(saved.panelMode, "compact");
+  assert.equal(saved.defaultStyle, "Styles/default.css");
+  assert.equal(env.panels.get("pmd-panel").title, "Panneau épuré");
+  assert.match(harness.roles.status.textContent, /Panneau épuré/);
+  cleanup();
+});
+
+test("les styles CSS du vault sont listés et validés sans lecture hors coffre", async () => {
+  env.files.set("Styles/a.css", "body { color: black; }\n");
+  env.files.set("Styles/imbriqué/b.css", "@page { size: A5; }\n");
+  env.files.set("Styles/ignore.txt", "pas du CSS");
+  const result = await plugin._test.listCssFiles();
+  assert.deepEqual(result.files, ["Styles/a.css", "Styles/imbriqué/b.css"]);
+  assert.equal(await plugin._test.readVaultStyle("Styles/a.css"), "body { color: black; }");
+  await assert.rejects(plugin._test.readVaultStyle("../outside.css"), /relatif au coffre/);
+  await assert.rejects(plugin._test.readVaultStyle("Styles/missing.css"), /introuvable/);
+});
+
+test("l’extraction reconnaît plusieurs blocs pmd et préserve les fences imbriquées", () => {
+  const markdown = [
+    "```pmd",
+    "premier",
+    "```",
+    "",
+    "````pmd",
+    "second",
+    "```html",
+    "<b>exemple</b>",
+    "```",
+    "````",
+    ""
+  ].join("\n");
+  const blocks = plugin._test.extractPmdCodeBlocks(markdown);
+  assert.equal(blocks.length, 2);
+  assert.equal(blocks[0].source, "premier\n");
+  assert.match(blocks[1].source, /```html\n<b>exemple<\/b>\n```/);
+  assert.equal(blocks[1].index, 1);
+});
+
+test("deux blocs pmd identiques conservent des index actifs distincts", async () => {
+  createCompactPanelHarness();
+  const processor = env.codeBlockProcessors.get("pmd");
+  const source = "bloc identique\n";
+  env.api.app.currentFile = "Notes/Test.md";
+  env.setEditorContent("```pmd\n" + source + "```\n\n```pmd\n" + source + "```");
+  const first = new FakeElement();
+  const second = new FakeElement();
+  const cleanupFirst = processor(source, first, { sourcePath: "Notes/Test.md" });
+  await settlePanel();
+  assert.equal(plugin._test.activePmdBlockIndex(), 0);
+  const cleanupSecond = processor(source, second, { sourcePath: "Notes/Test.md" });
+  await settlePanel();
+  assert.equal(plugin._test.activePmdBlockIndex(), 1);
+  await first.emit("click");
+  assert.equal(plugin._test.activePmdBlockIndex(), 0);
+  cleanupFirst();
+  cleanupSecond();
+});
+
+test("le contexte épuré refuse l’ancienne note et lit seulement la note courante", async () => {
+  plugin._test.rememberCurrentFile("Notes/Ancienne.md");
+  env.api.app.currentFile = null;
+  env.setEditorContent("```pmd\nancien\n```");
+  await assert.rejects(plugin._test.currentPmdContext(), /Ouvrez une note/);
+  env.api.app.currentFile = "Notes/Courante.md";
+  env.setEditorContent("```pmd\nun\n```\n\n```pmd\ndeux\n```");
+  const context = await plugin._test.currentPmdContext();
+  assert.equal(context.path, "Notes/Courante.md");
+  assert.equal(context.blocks.length, 2);
+  assert.equal(context.activeIndex, 0);
+});
+
+test("Rafraîchir ne modifie que les aperçus de la note courante", async () => {
+  createCompactPanelHarness();
+  const processor = env.codeBlockProcessors.get("pmd");
+  env.api.app.currentFile = "Notes/A.md";
+  env.setEditorContent("```pmd\ninvalide A\n```");
+  const elementA = new FakeElement();
+  const cleanupA = processor("invalide A", elementA, { sourcePath: "Notes/A.md" });
+  await settlePanel();
+  env.api.app.currentFile = "Notes/B.md";
+  env.setEditorContent("```pmd\ninvalide B\n```");
+  const elementB = new FakeElement();
+  const cleanupB = processor("invalide B", elementB, { sourcePath: "Notes/B.md" });
+  await settlePanel();
+  const statusA = elementA.children[0].children[1];
+  const statusB = elementB.children[0].children[1];
+  statusA.textContent = "sentinelle A";
+  statusB.textContent = "sentinelle B";
+
+  env.api.app.currentFile = "Notes/A.md";
+  env.setEditorContent("```pmd\ninvalide A modifié\n```");
+  await plugin._test.refreshCurrentNotePmdBlocks("");
+  assert.notEqual(statusA.textContent, "sentinelle A");
+  assert.equal(statusB.textContent, "sentinelle B");
+  assert.equal(plugin._test.pmdBlockCount(), 2);
+  cleanupA();
+  cleanupB();
+});
+
+test("un bloc pmd invalide affiche son erreur sans écrire de PMD et son cleanup est complet", async () => {
+  createCompactPanelHarness();
+  const markdown = "```pmd\nceci n'est pas du PMD\n```\n";
+  env.files.set("Notes/Test.md", markdown);
+  env.setEditorContent(markdown);
+  const element = new FakeElement();
+  const cleanup = env.codeBlockProcessors.get("pmd")("ceci n'est pas du PMD\n", element, { sourcePath: "Notes/Test.md" });
+  await settlePanel();
+  const status = element.children[0].children[1];
+  assert.match(status.textContent, /Structure PMD invalide/);
+  assert.equal(env.files.get("Notes/Test.md"), markdown);
+  assert.equal(env.files.has("Notes/Test.pmd"), false);
+  assert.equal(plugin._test.pmdBlockCount(), 1);
+  cleanup();
+  assert.equal(plugin._test.pmdBlockCount(), 0);
+  plugin.onUnload();
+  assert.equal(env.codeBlockProcessors.has("pmd"), false);
+});
+
+test("Sauvegarder propose le PDF dans le dossier de la note puis utilise le chemin choisi", async () => {
+  const file = {
+    info: { valid: true, stale: false },
+    pdf: () => new Uint8Array([37, 80, 68, 70])
+  };
+  assert.equal(plugin._test.defaultPdfPath("Notes/Test.md"), "/vault/Notes/Test.pdf");
+  const calls = [];
+  const bridge = {
+    saveFileDialog: async (defaultPath) => {
+      calls.push({ type: "dialog", defaultPath });
+      return "/chosen/Custom";
+    },
+    writeBinaryFile: async (path, base64) => {
+      calls.push({ type: "write", path, base64 });
+      return true;
+    }
+  };
+  const result = await plugin._test.savePdfToChosenPath(file, "Notes/Test.md", bridge);
+  assert.equal(result.canceled, false);
+  assert.equal(result.path, "/chosen/Custom.pdf");
+  assert.equal(calls[0].defaultPath, "/vault/Notes/Test.pdf");
+  assert.equal(calls[1].path, "/chosen/Custom.pdf");
+  assert.deepEqual(Array.from(Buffer.from(calls[1].base64, "base64")), [37, 80, 68, 70]);
+});
+
+test("Sauvegarder n’écrit rien si le choix du PDF est annulé", async () => {
+  const file = { info: { valid: true, stale: false }, pdf: () => new Uint8Array([1, 2, 3]) };
+  let writeCalled = false;
+  const result = await plugin._test.savePdfToChosenPath(file, "Notes/Test.md", {
+    saveFileDialog: async () => null,
+    writeBinaryFile: async () => { writeCalled = true; return true; }
+  });
+  assert.equal(result.canceled, true);
+  assert.equal(result.path, null);
+  assert.equal(writeCalled, false);
+});
+
+test("le processeur pmd applique le style par défaut sans modifier la note avec le vrai moteur", async (t) => {
+  if (!plugin._test.hasEmbeddedWasm() || !plugin._test.hasDefaultLayout()) {
+    t.skip("Build complet avec pmd.wasm et les cinq polices requis.");
+    return;
+  }
+  const converted = await plugin._test.markdownToPmd("# Hello\n\nA single paragraph.", "Notes/Test.md");
+  const styleMatch = converted.source.match(/%PMD:style\n([\s\S]*?)\n%PMD:asset /);
+  assert.ok(styleMatch);
+  const css = styleMatch[1].replace("font-size: 10.5pt", "font-size: 12pt");
+  assert.notEqual(css, styleMatch[1]);
+  env.files.set("Styles/default.css", css);
+  env.files.set(".noteriv/plugins/portable-markdown/config.json", JSON.stringify({
+    defaultLanguage: "fr",
+    panelMode: "detailed",
+    defaultStyle: "Styles/default.css"
+  }));
+  plugin.onUnload();
+  await plugin.onLoad(env.api);
+  const markdown = "```pmd\n" + converted.source + "```\n";
+  env.files.set("Notes/Test.md", markdown);
+  env.setEditorContent(markdown);
+  createCompactPanelHarness();
+  const element = new FakeElement();
+  const cleanup = env.codeBlockProcessors.get("pmd")(converted.source, element, { sourcePath: "Notes/Test.md" });
+  const root = element.children[0];
+  const status = root.children[1];
+  for (let index = 0; index < 100 && /Rendu PMD/.test(status.textContent); index += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.match(status.className, /ok/, status.textContent);
+  assert.match(status.textContent, /Styles\/default\.css/);
+  assert.ok(root.children[2].children.length >= 2);
+  assert.equal(env.files.get("Notes/Test.md"), markdown);
+  assert.equal(env.files.has("Notes/Test.pmd"), false);
+  cleanup();
 });
 
 test("main.js est compatible avec l’évaluation Function utilisée par Noteriv", () => {
