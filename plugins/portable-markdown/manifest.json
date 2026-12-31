@@ -1,8 +1,10 @@
 {
   "id": "portable-markdown",
   "name": "Portable Markdown",
-  "version": "0.4.0",
-  "description": "Edit PMD files in a compact sidebar panel, apply CSS styles, convert Markdown notes to PMD, validate with the official offline WebAssembly engine, preview SVG pages, and export PDF. Requires Noteriv desktop v2.4.8+.",
+  "version": "0.5.0",
+  "description": "Edit PMD files in a sidebar panel (detailed or compact), apply CSS styles, render ```pmd code blocks as SVG page previews in the editor, convert Markdown notes to PMD, validate with the official offline WebAssembly engine, preview SVG pages, and export PDF. Requires Noteriv desktop v4.10.0+.",
   "author": "Christian Simon",
-  "main": "main.js"
+  "main": "main.js",
+  "minAppVersion": "4.10.0",
+  "codeBlockLanguages": ["pmd"]
 }

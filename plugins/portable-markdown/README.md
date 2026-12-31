@@ -7,7 +7,9 @@ Edit **Portable Markdown (PMD)** files in a dedicated Noteriv desktop sidebar pa
 - Find `.pmd` files recursively, with no arbitrary 1,000-entry cutoff.
 - Create, edit, and save PMD documents.
 - Apply a local CSS file to the current document's `%PMD:style` section without changing its body, metadata, assets, or layout section.
-- Keep the sidebar compact with six collapsible sections; only Markdown conversion and PMD document selection are open by default.
+- Switch the sidebar panel between a **detailed mode** (full editing) and a **compact mode** (CSS style choice plus a refresh button) from Settings.
+- Render ` ```pmd ` fenced code blocks inside notes as full-width SVG page previews in live preview and reading mode, with the split view showing the source on one side and the rendered pages on the other.
+- Keep the detailed sidebar compact with six collapsible sections; only Markdown conversion and PMD document selection are open by default.
 - Keep unsaved drafts when closing the panel, switching files, creating a new document, or converting a note. Restore them from the draft selector.
 - Read the file again before overwriting it and ask for confirmation if it changed elsewhere.
 - Check the PMD 0.1 container locally.
@@ -23,7 +25,7 @@ Edit **Portable Markdown (PMD)** files in a dedicated Noteriv desktop sidebar pa
 
 ## Requirements
 
-- Noteriv desktop v2.4.8 or newer for plugin sidebar panels.
+- Noteriv desktop v4.10.0 or newer, for image panel icons, the code-block processor API, and the split view.
 - A `main.js` built with the official engine and fonts is recommended. Importing only `pmd.wasm` enables validation but does not provide the official fonts and default layout.
 
 ## Installation
@@ -49,6 +51,22 @@ Conversion warnings are shown in the panel and in a notification. Emoji, footnot
 
 On macOS, open the command palette with **Cmd+Shift+P**. Plugin commands are listed under **Plugins**. PDF export was tested successfully on macOS by Christian Simon.
 
+### Choose the sidebar panel mode
+
+**Settings > Portable Markdown** offers two sidebar panels:
+
+- **Panneau détaillé** (default): the full document panel, with conversion, file selection, CSS application, source editing, saving, layout recording, preview, and export.
+- **Panneau épuré**: only a CSS style selector and a **Rafraîchir** button. It is designed for use with ` ```pmd ` block previews and the split view, when the document itself lives in a note.
+The setting is saved in the plugin configuration and survives restarts. Switching modes replaces the panel immediately; the active panel title shows which mode is in use.
+
+### Preview PMD inside a note
+
+1. Put a complete PMD document in a fenced code block with the `pmd` language in any Markdown note.
+2. In live preview or reading mode, the block renders as the official SVG pages, full width, with a status line for the title, page count, and the applied style.
+3. Open the split view to see the source beside the rendered pages. Typing in the source updates the rendered block.
+4. Choose a `.css` file from the vault in the compact panel (or leave the first entry to keep the block's own `%PMD:style`). Clicking **Rafraîchir** re-reads the CSS and regenerates every visible ` ```pmd ` preview. The command palette offers the same action as **PMD: Rafraîchir les aperçus**.
+The style chosen in the compact panel replaces `%PMD:style` at render time only; the note and the block source are never modified. Invalid blocks show their problems inline instead of the pages. On mobile, the block processor runs in a reduced sandbox without `api.vault`, so previews of the official engine are desktop-only for now.
+
 ### Apply a CSS file to the current document
 
 1. Open or convert a `.pmd` document in the panel.
@@ -68,17 +86,14 @@ Before overwriting the loaded file, the plugin reads it again. If it changed or 
 ### Validate, preview, and export
 
 Load a `.pmd` file in the panel, then use **Valider**, **Aperçu**, or **Exporter PDF**. Layout recording and formula recalculation are available before saving or exporting.
-
 The **Insert template** command refuses normal Markdown notes. In a `.pmd` file it inserts a lightweight template without the five fonts. Add the required style and font assets before expecting standalone pagination.
 
 ## Offline behavior and engine selection
-
 The plugin does not download anything during normal use. The official engine is either embedded in `main.js` or imported in **Settings > Portable Markdown**, then stored in the vault.
 
 An explicitly imported engine remains preferred until you click **Réutiliser le moteur intégré**. That button removes the imported cache and restores the engine shipped with the current plugin, allowing later plugin updates to use their own embedded engine.
 
 ## Conversion limits
-
 The JavaScript converter is intentionally simpler than `pmd compile`:
 
 - Frontmatter support is a YAML subset. Short flow lists such as `tags: [a, b]` become repeated `keyword` entries.
@@ -90,11 +105,9 @@ The JavaScript converter is intentionally simpler than `pmd compile`:
 - HTML is escaped and tables receive their required outer pipes outside code.
 - Markdown extraction recovers UTF-8 SVG assets, not Base64 binary assets.
 - Emoji, footnotes, and non-Latin text trigger compatibility warnings because the embedded font subsets may not contain the required glyphs.
-
 PMD 0.1 is still a draft and layout is proposed for PMD 0.2. The format may evolve.
 
 ## Development
-
 The repository includes the build script, template, official adapter, tests, and package metadata:
 
 ```sh
@@ -103,7 +116,7 @@ node --check main.js
 node --test tests/test.js
 ```
 
-The suite contains 34 tests. Without `pmd.wasm` and all five fonts, the two real-engine tests are explicitly skipped. A full build should run all 34 tests, including official engine validation, SVG generation, and stale-layout detection after a CSS change.
+The suite contains 37 tests. Without `pmd.wasm` and all five fonts, the two real-engine tests are explicitly skipped. A full build should run all 37 tests, including official engine validation, SVG generation, and stale-layout detection after a CSS change.
 
 To compile the official engine and fonts, run `./build-pmd-wasm.sh` with Git, Node.js, rustup, and network access available. See `build-pmd-wasm.sh` for the pinned official build steps.
 
