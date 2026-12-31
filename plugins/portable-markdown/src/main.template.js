@@ -19,6 +19,7 @@ var cachedWasmBase64 = null;
 var cachedWasmBytes = null;
 var changeTimer = null;
 var panelCleanup = null;
+var largePreviewCleanup = null;
 var activePanel = null;
 var currentFileHint = null;
 var panelDrafts = Object.create(null);
@@ -1002,6 +1003,7 @@ function actionError(action, error) {
     save: "Enregistrement impossible",
     "save-pdf": "Export PDF impossible",
     preview: "Aperçu impossible",
+    "large-preview": "Grand aperçu impossible",
     record: "Enregistrement de la mise en page impossible",
     recalculate: "Recalcul impossible",
     pdf: "Export PDF impossible",
@@ -1567,6 +1569,116 @@ function pluginStyles() {
   ].join("");
 }
 
+function largePreviewStyles() {
+  return [
+    '.nr-pmd-large-viewer{position:fixed;inset:0;z-index:100000;display:flex;padding:24px;background:var(--bg-primary,#181825);color:var(--text-primary,#fff);font-family:var(--text-font,var(--font-sans,"Inter",system-ui,sans-serif))}',
+    '.nr-pmd-large-viewer *{box-sizing:border-box}',
+    '.nr-pmd-large-shell{display:flex;flex-direction:column;width:min(1400px,100%);height:100%;min-height:0;margin:auto;overflow:hidden;border:1px solid var(--border,#45475a);border-radius:10px;background:var(--bg-primary,#181825);box-shadow:0 16px 60px rgba(0,0,0,.45)}',
+    '.nr-pmd-large-header{display:flex;flex:0 0 auto;align-items:center;justify-content:space-between;gap:16px;padding:12px 16px;border-bottom:1px solid var(--border,#45475a)}',
+    '.nr-pmd-large-title{min-width:0;font-size:16px;font-weight:600;line-height:1.4;overflow-wrap:anywhere}',
+    '.nr-pmd-large-close{flex:0 0 auto;padding:6px 14px;border:1px solid var(--border,#45475a);border-radius:6px;background:transparent;color:inherit;font:inherit;font-size:13px;cursor:pointer}',
+    '.nr-pmd-large-close:hover,.nr-pmd-large-close:focus-visible{border-color:var(--accent,#89b4fa);outline:1px solid var(--accent,#89b4fa);outline-offset:2px}',
+    '.nr-pmd-large-pages{display:flex;flex:1 1 auto;min-height:0;flex-direction:column;align-items:center;gap:20px;overflow:auto;padding:24px;background:var(--bg-secondary,#11111b)}',
+    '.nr-pmd-large-pages .label{color:var(--text-muted,#a6adc8);font-size:12px;text-align:center}',
+    '.nr-pmd-large-pages .page{display:block;width:min(1100px,100%);max-width:none;height:auto;background:#fff;box-shadow:0 4px 18px rgba(0,0,0,.35)}',
+    '@media(max-width:700px){.nr-pmd-large-viewer{padding:0}.nr-pmd-large-shell{border:0;border-radius:0}.nr-pmd-large-pages{padding:12px}}'
+  ].join("");
+}
+
+function closeLargePmdPreview() {
+  if (!largePreviewCleanup) return;
+  var cleanup = largePreviewCleanup;
+  largePreviewCleanup = null;
+  cleanup();
+}
+
+function openLargePmdPreview(file, documentTitle) {
+  if (!file || !file.info || !file.info.valid) throw new Error("Le document PMD ne produit pas un aperçu valide.");
+  if (typeof document === "undefined" || !document.body) throw new Error("Le grand aperçu nécessite l'interface desktop de Noteriv.");
+  closeLargePmdPreview();
+
+  var previousFocus = document.activeElement;
+  var urls = [];
+  var overlay = document.createElement("div");
+  overlay.className = "nr-pmd-large-viewer";
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-label", "Grand aperçu du document PMD");
+  var style = document.createElement("style");
+  style.textContent = largePreviewStyles();
+  var shell = document.createElement("div");
+  shell.className = "nr-pmd-large-shell";
+  var header = document.createElement("div");
+  header.className = "nr-pmd-large-header";
+  var title = document.createElement("div");
+  title.className = "nr-pmd-large-title";
+  title.textContent = (documentTitle || file.info.title || "Document PMD") + " · " + file.info.pages + " page(s) · SVG";
+  var closeButton = document.createElement("button");
+  closeButton.type = "button";
+  closeButton.className = "nr-pmd-large-close";
+  closeButton.textContent = "Fermer";
+  closeButton.setAttribute("aria-label", "Fermer le grand aperçu");
+  var pages = document.createElement("div");
+  pages.className = "nr-pmd-large-pages";
+  pages.setAttribute("tabindex", "0");
+  pages.setAttribute("aria-label", "Pages SVG du document");
+  header.append(title, closeButton);
+  shell.append(header, pages);
+  overlay.append(style, shell);
+
+  try {
+    for (var index = 0; index < file.info.pages; index += 1) {
+      var label = document.createElement("div");
+      label.className = "label";
+      label.textContent = "Page " + ((file.info.labels && file.info.labels[index]) || index + 1);
+      var image = document.createElement("img");
+      image.className = "page";
+      image.alt = "Page " + (index + 1) + " du document PMD en grand format";
+      var blob = new Blob([file.page(index)], { type: "image/svg+xml" });
+      var url = URL.createObjectURL(blob);
+      urls.push(url);
+      image.src = url;
+      pages.append(label, image);
+    }
+  } catch (error) {
+    urls.forEach(function(url) { URL.revokeObjectURL(url); });
+    throw error;
+  }
+
+  var closed = false;
+  function close() {
+    if (closed) return;
+    closed = true;
+    document.removeEventListener("keydown", onKeyDown, true);
+    urls.forEach(function(url) { URL.revokeObjectURL(url); });
+    overlay.remove();
+    if (largePreviewCleanup === close) largePreviewCleanup = null;
+    if (previousFocus && typeof previousFocus.focus === "function") previousFocus.focus();
+  }
+  function onKeyDown(event) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      close();
+    } else if (event.key === "Tab") {
+      // Circuler entre le bouton Fermer et la zone de défilement sans quitter la boîte de dialogue.
+      if (event.shiftKey && document.activeElement === closeButton) {
+        event.preventDefault();
+        pages.focus();
+      } else if (!event.shiftKey && document.activeElement === pages) {
+        event.preventDefault();
+        closeButton.focus();
+      }
+    }
+  }
+
+  document.body.append(overlay);
+  closeButton.addEventListener("click", close);
+  document.addEventListener("keydown", onKeyDown, true);
+  largePreviewCleanup = close;
+  closeButton.focus();
+  return close;
+}
+
 function staticPanelHtml() {
   return [
     '<div class="nr-pmd">',
@@ -1612,7 +1724,8 @@ function staticPanelHtml() {
     '<details class="nr-pmd-section">',
     '<summary>Aperçu et export</summary>',
     '<div class="section-body">',
-    '<div class="row"><button type="button" class="st-test-btn" data-action="preview">Aperçu</button><button type="button" class="st-test-btn" data-action="pdf">Exporter PDF</button><button type="button" class="st-test-btn" data-action="extract">Extraire en .md</button></div>',
+    '<div class="row"><button type="button" class="st-test-btn" data-action="preview">Aperçu latéral</button><button type="button" class="st-test-btn" data-action="large-preview">Grand aperçu</button></div>',
+    '<div class="row"><button type="button" class="st-test-btn" data-action="pdf">Exporter PDF</button><button type="button" class="st-test-btn" data-action="extract">Extraire en .md</button></div>',
     '</div>',
     '</details>',
     '<div data-role="status" class="status" role="status">Prêt.</div>',
@@ -1962,6 +2075,15 @@ function makeDetailedPanel(container) {
     }
   }
 
+  async function largePreview() {
+    var file = await validate();
+    if (!file || !file.info.valid) return null;
+    var title = state.path || elements.path.value || file.info.title || "Document PMD";
+    var close = openLargePmdPreview(file, title);
+    say("Grand aperçu SVG ouvert : " + file.info.pages + " page(s). Utilisez Fermer ou Échap pour revenir au panneau.", "ok");
+    return close;
+  }
+
   async function rewriteWith(method) {
     var file = await officialOpen();
     if (!file.info.valid) {
@@ -2039,6 +2161,7 @@ function makeDetailedPanel(container) {
       else if (action === "save") await save();
       else if (action === "validate") await validate();
       else if (action === "preview") await preview();
+      else if (action === "large-preview") await largePreview();
       else if (action === "record") await rewriteWith("record");
       else if (action === "recalculate") await rewriteWith("recalculate");
       else if (action === "pdf") await downloadPdf();
@@ -2104,6 +2227,7 @@ function makeDetailedPanel(container) {
     refresh: refresh,
     load: load,
     applyStyle: applyStyle,
+    openLargePreview: largePreview,
     extractMarkdown: extractMarkdown,
     getSource: function() { return elements.source.value; },
     getDirty: function() { return state.dirty; },
@@ -2113,6 +2237,7 @@ function makeDetailedPanel(container) {
       preserveDraft();
       if (!state.dirty && lastPanelDraftKey === state.draftKey) lastPanelDraftKey = null;
       resolveConfirmation(false);
+      closeLargePmdPreview();
       clearPages();
       container.innerHTML = "";
       if (activePanel === controller) activePanel = null;
@@ -2382,6 +2507,7 @@ module.exports = {
 
   onUnload: function() {
     clearTimeout(changeTimer);
+    closeLargePmdPreview();
     if (panelCleanup) panelCleanup();
     panelCleanup = null;
     activePanel = null;
@@ -2451,6 +2577,9 @@ module.exports = {
     readStyleFile: readStyleFile,
     hasDefaultLayout: hasDefaultLayout,
     staticPanelHtml: staticPanelHtml,
+    largePreviewStyles: largePreviewStyles,
+    openLargePmdPreview: openLargePmdPreview,
+    closeLargePmdPreview: closeLargePmdPreview,
     staticCompactPanelHtml: staticCompactPanelHtml,
     staticSettingsHtml: staticSettingsHtml,
     renderSettings: renderSettings,

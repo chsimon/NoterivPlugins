@@ -84,6 +84,7 @@ class FakeElement {
     this.hidden = false;
     this.disabled = false;
     this.confirm = null;
+    this.parentNode = null;
   }
   addEventListener(type, listener) {
     (this.listeners[type] || (this.listeners[type] = [])).push(listener);
@@ -95,13 +96,31 @@ class FakeElement {
   async emit(type) {
     for (const listener of this.listeners[type] || []) await listener({ target: this });
   }
-  append(...children) { this.children.push(...children); }
-  replaceChildren(...children) { this.children = [...children]; this.value = ""; }
+  append(...children) {
+    for (const child of children) {
+      if (child && typeof child === "object") child.parentNode = this;
+      this.children.push(child);
+    }
+  }
+  replaceChildren(...children) {
+    for (const child of this.children) {
+      if (child && typeof child === "object") child.parentNode = null;
+    }
+    this.children = [];
+    this.value = "";
+    this.append(...children);
+  }
   querySelector(selector) { return this.queries[selector] || null; }
   querySelectorAll() { return []; }
   hasAttribute(name) { return name === "data-confirm" && Boolean(this.confirm); }
-  focus() {}
-  remove() {}
+  focus() {
+    if (typeof document !== "undefined" && document) document.activeElement = this;
+  }
+  remove() {
+    if (!this.parentNode) return;
+    this.parentNode.children = this.parentNode.children.filter((child) => child !== this);
+    this.parentNode = null;
+  }
   click() { return this.emit("click"); }
 }
 
@@ -124,7 +143,7 @@ function createPanelHarness() {
   roles.pages.hidden = true;
   const actions = {};
   const buttons = [];
-  for (const name of ["convert", "refresh", "new", "apply-style", "save", "validate", "preview", "record", "recalculate", "pdf", "extract"]) {
+  for (const name of ["convert", "refresh", "new", "apply-style", "save", "validate", "preview", "large-preview", "record", "recalculate", "pdf", "extract"]) {
     const button = new FakeElement("button");
     button.dataset.action = name;
     actions[name] = button;
@@ -476,7 +495,99 @@ test("l’icône et les styles du panneau suivent les conventions de Noteriv", (
   assert.match(html, /<summary>Style CSS du document<\/summary>/);
   assert.match(html, /data-role="style-file"/);
   assert.match(html, /data-action="apply-style"/);
+  assert.match(html, /data-action="large-preview"/);
   assert.doesNotMatch(html, /--border-primary|background:var\(--bg-primary|background:var\(--bg-secondary|rgba\(0,0,0/);
+});
+
+test("le grand aperçu affiche toutes les pages SVG dans une boîte de dialogue plein écran", async () => {
+  createPanelHarness();
+  const listeners = Object.create(null);
+  document.activeElement = null;
+  document.addEventListener = (type, listener) => {
+    (listeners[type] || (listeners[type] = [])).push(listener);
+  };
+  document.removeEventListener = (type, listener) => {
+    listeners[type] = (listeners[type] || []).filter((candidate) => candidate !== listener);
+  };
+  const previousFocus = new FakeElement("button");
+  previousFocus.focus();
+  const revoked = [];
+  let urlSequence = 0;
+  const originalCreateObjectURL = URL.createObjectURL;
+  const originalRevokeObjectURL = URL.revokeObjectURL;
+  URL.createObjectURL = (blob) => {
+    assert.equal(blob.type, "image/svg+xml");
+    urlSequence += 1;
+    return "blob:pmd-" + urlSequence;
+  };
+  URL.revokeObjectURL = (url) => revoked.push(url);
+  const file = {
+    info: { valid: true, title: "Document test", pages: 2, labels: ["I", "II"] },
+    page: (index) => '<svg xmlns="http://www.w3.org/2000/svg"><text>Page ' + (index + 1) + "</text></svg>"
+  };
+
+  try {
+    const close = plugin._test.openLargePmdPreview(file, "Notes/Test.pmd");
+    assert.equal(typeof close, "function");
+    assert.equal(document.body.children.length, 1);
+    const overlay = document.body.children[0];
+    assert.equal(overlay.className, "nr-pmd-large-viewer");
+    assert.equal(overlay.role, "dialog");
+    assert.equal(overlay["aria-modal"], "true");
+    assert.match(overlay.children[0].textContent, /position:fixed/);
+    assert.match(overlay.children[0].textContent, /width:min\(1100px,100%\)/);
+    const shell = overlay.children[1];
+    const header = shell.children[0];
+    const pages = shell.children[1];
+    const closeButton = header.children[1];
+    assert.equal(header.children[0].textContent, "Notes/Test.pmd · 2 page(s) · SVG");
+    assert.equal(pages.className, "nr-pmd-large-pages");
+    assert.equal(pages.tabindex, "0");
+    assert.equal(pages["aria-label"], "Pages SVG du document");
+    const images = pages.children.filter((child) => child.className === "page");
+    const labels = pages.children.filter((child) => child.className === "label");
+    assert.equal(images.length, 2);
+    assert.deepEqual(images.map((image) => image.src), ["blob:pmd-1", "blob:pmd-2"]);
+    assert.deepEqual(labels.map((label) => label.textContent), ["Page I", "Page II"]);
+    assert.equal(document.activeElement, closeButton);
+
+    pages.focus();
+    let prevented = false;
+    for (const listener of [...(listeners.keydown || [])]) {
+      listener({ key: "Tab", shiftKey: false, preventDefault: () => { prevented = true; } });
+    }
+    assert.equal(prevented, true);
+    assert.equal(document.activeElement, closeButton);
+
+    prevented = false;
+    for (const listener of [...(listeners.keydown || [])]) {
+      listener({ key: "Tab", shiftKey: true, preventDefault: () => { prevented = true; } });
+    }
+    assert.equal(prevented, true);
+    assert.equal(document.activeElement, pages);
+
+    prevented = false;
+    for (const listener of [...(listeners.keydown || [])]) {
+      listener({ key: "Escape", preventDefault: () => { prevented = true; } });
+    }
+    assert.equal(prevented, true);
+    assert.equal(document.body.children.length, 0);
+    assert.equal(overlay.parentNode, null);
+    assert.deepEqual(revoked, ["blob:pmd-1", "blob:pmd-2"]);
+    assert.equal((listeners.keydown || []).length, 0);
+    assert.equal(document.activeElement, previousFocus);
+
+    plugin._test.openLargePmdPreview(file);
+    const secondOverlay = document.body.children[0];
+    const secondCloseButton = secondOverlay.children[1].children[0].children[1];
+    await secondCloseButton.click();
+    assert.equal(document.body.children.length, 0);
+    assert.equal((listeners.keydown || []).length, 0);
+  } finally {
+    plugin._test.closeLargePmdPreview();
+    URL.createObjectURL = originalCreateObjectURL;
+    URL.revokeObjectURL = originalRevokeObjectURL;
+  }
 });
 
 test("la conversion accepte un chemin absolu explicite si currentFile est nul", async () => {
