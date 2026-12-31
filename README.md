@@ -16,7 +16,7 @@
 | **Word Count**   | Jace Sleeman           | Live word, character, and reading time stats in the status bar. Click for detailed breakdown. |
 | **Persian Date** | Muhammadhussein Ammari | Persian date in the status bar.                                                               |
 | **Deck Review**  | Christian Simon        | Deck review with topic selection                                                              |
-| **Portable Markdown** | Christian Simon   | Render `pmd` code blocks as SVG pages, edit PMD in detailed or compact panels, view sidebar or adjacent resizable SVG previews, apply vault CSS styles, and export PDF to a chosen location. |
+| **Portable Markdown** | Christian Simon   | Render `pmd` code blocks as SVG pages, edit PMD in detailed or compact panels, view sidebar or adjacent resizable SVG previews, apply vault CSS or raw-CSS Markdown styles, and export PDF to a chosen location. |
 
 <br />
 

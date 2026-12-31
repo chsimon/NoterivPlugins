@@ -335,17 +335,21 @@ test("le style CSS remplace ou insère uniquement la section style", () => {
   assert.match(inserted, /%PMD:style\nbody \{ color: green; \}\n%PMD:asset/);
 });
 
-test("le fichier CSS est validé avant toute modification du document", async () => {
+test("les fichiers de style .css et .md sont validés avant toute modification du document", async () => {
   const minimal = fs.readFileSync(path.join(__dirname, "minimal.pmd"), "utf8");
   assert.throws(() => plugin._test.replacePmdStyle(minimal, "%PMD:body\nTexte injecté"), /marqueur %PMD:/);
   assert.throws(() => plugin._test.replacePmdStyle(minimal, " \n"), /vide/);
   await assert.rejects(
     () => plugin._test.readStyleFile({ name: "style.txt", arrayBuffer: async () => { throw new Error("ne doit pas être lu"); } }),
-    /extension \.css/
+    /extension \.css ou \.md/
   );
   await assert.rejects(
     () => plugin._test.readStyleFile({ name: "style.css", arrayBuffer: async () => Uint8Array.from([0xff]).buffer }),
     /UTF-8/
+  );
+  assert.equal(
+    await plugin._test.readStyleFile(localCssFile("style.md", "body { color: navy; }\n")),
+    "body { color: navy; }"
   );
 });
 
@@ -506,6 +510,7 @@ test("l’icône et les styles du panneau suivent les conventions de Noteriv", (
   assert.equal((html.match(/<details class="nr-pmd-section" open>/g) || []).length, 2);
   assert.match(html, /<summary>Style CSS du document<\/summary>/);
   assert.match(html, /data-role="style-file"/);
+  assert.match(html, /accept="\.css,\.md,text\/css,text\/markdown"/);
   assert.match(html, /data-action="apply-style"/);
   assert.match(html, /data-action="large-preview"/);
   assert.doesNotMatch(html, /--border-primary|background:var\(--bg-primary|background:var\(--bg-secondary|rgba\(0,0,0/);
@@ -805,9 +810,9 @@ test("Appliquer le style modifie le brouillon sans enregistrer automatiquement",
   const target = "Notes/Test.pmd";
   const harness = await loadPanelFile(target, minimal);
   harness.roles.pages.hidden = false;
-  harness.roles["style-file"].files = [localCssFile("compact.css", "@page { size: A5; }\nbody { font-size: 11pt; }")];
+  harness.roles["style-file"].files = [localCssFile("compact.md", "@page { size: A5; }\nbody { font-size: 11pt; }")];
   await harness.roles["style-file"].emit("change");
-  assert.equal(harness.roles["style-file-name"].textContent, "compact.css");
+  assert.equal(harness.roles["style-file-name"].textContent, "compact.md");
 
   await harness.actions["apply-style"].emit("click");
   await settlePanel();
@@ -912,42 +917,52 @@ test("le panneau épuré est le défaut et se limite aux trois contrôles demand
   assert.equal(harness.roles["compact-style"].children.length, 1);
 });
 
-test("les réglages persistent le mode et le style par défaut puis rechargent le panneau ouvert", async () => {
-  env.files.set("Styles/default.css", "body { font-size: 11pt; }\n");
+test("les réglages persistent un style .md par défaut après rechargement et l’appliquent au panneau épuré", async () => {
+  env.files.set("Styles/default.md", "body { font-size: 11pt; }\n");
+  env.files.set("Styles/other.css", "body { color: black; }\n");
   const previousRender = env.panels.get("pmd-panel").render;
   const harness = createSettingsHarness();
   const cleanup = plugin._test.renderSettings(harness.container);
   await settlePanel();
-  assert.equal(harness.roles["default-style"].children.length, 2);
+  assert.equal(harness.roles["default-style"].children.length, 3, "Les .css et .md doivent être sélectionnables");
   harness.roles["panel-mode"].value = "compact";
-  harness.roles["default-style"].value = "Styles/default.css";
+  harness.roles["default-style"].value = "Styles/default.md";
   await harness.actions.save.emit("click");
   await settlePanel();
   const saved = JSON.parse(env.files.get(".noteriv/plugins/portable-markdown/config.json"));
   assert.equal(saved.panelMode, "compact");
-  assert.equal(saved.defaultStyle, "Styles/default.css");
+  assert.equal(saved.defaultStyle, "Styles/default.md");
   assert.equal(env.panels.get("pmd-panel").title, "Panneau épuré");
   assert.equal(env.panels.has("pmd-large-preview"), false);
   assert.notEqual(env.panels.get("pmd-panel").render, previousRender, "PluginMount doit recevoir une nouvelle fonction render");
   assert.match(harness.roles.status.textContent, /Panneau épuré/);
+  assert.equal(env.files.get("Styles/default.md"), "body { font-size: 11pt; }\n", "La note de style ne doit pas être modifiée");
 
+  cleanup();
+  plugin.onUnload();
+  await plugin.onLoad(env.api);
+  assert.equal(plugin._test.getConfig().defaultStyle, "Styles/default.md");
   const compact = createCompactPanelHarness();
   const cleanupPanel = env.panels.get("pmd-panel").render(compact.container);
   await settlePanel();
-  assert.equal(compact.roles["compact-style"].value, "Styles/default.css");
+  assert.equal(compact.roles["compact-style"].value, "Styles/default.md");
+  assert.equal(await plugin._test.readVaultStyle(compact.roles["compact-style"].value), "body { font-size: 11pt; }");
   cleanupPanel();
-  cleanup();
 });
 
-test("les styles CSS du vault sont listés et validés sans lecture hors coffre", async () => {
+test("les styles .css et .md du vault sont listés et validés sans lecture hors coffre", async () => {
   env.files.set("Styles/a.css", "body { color: black; }\n");
   env.files.set("Styles/imbriqué/b.css", "@page { size: A5; }\n");
+  env.files.set("Styles/modèle.md", "body { color: navy; }\n");
   env.files.set("Styles/ignore.txt", "pas du CSS");
-  const result = await plugin._test.listCssFiles();
-  assert.deepEqual(result.files, ["Styles/a.css", "Styles/imbriqué/b.css"]);
+  const result = await plugin._test.listStyleFiles();
+  assert.deepEqual(result.files, ["Styles/a.css", "Styles/imbriqué/b.css", "Styles/modèle.md"]);
   assert.equal(await plugin._test.readVaultStyle("Styles/a.css"), "body { color: black; }");
-  await assert.rejects(plugin._test.readVaultStyle("../outside.css"), /relatif au coffre/);
-  await assert.rejects(plugin._test.readVaultStyle("Styles/missing.css"), /introuvable/);
+  assert.equal(await plugin._test.readVaultStyle("Styles/modèle.md"), "body { color: navy; }");
+  assert.equal(env.files.get("Styles/modèle.md"), "body { color: navy; }\n");
+  await assert.rejects(plugin._test.readVaultStyle("../outside.md"), /relatif au coffre/);
+  await assert.rejects(plugin._test.readVaultStyle("Styles/missing.md"), /introuvable/);
+  await assert.rejects(plugin._test.readVaultStyle("Styles/ignore.txt"), /\.css ou \.md/);
 });
 
 test("l’extraction reconnaît plusieurs blocs pmd et préserve les fences imbriquées", () => {
@@ -1127,11 +1142,11 @@ test("le processeur pmd applique le style par défaut sans modifier la note avec
   assert.ok(styleMatch);
   const css = styleMatch[1].replace("font-size: 10.5pt", "font-size: 12pt");
   assert.notEqual(css, styleMatch[1]);
-  env.files.set("Styles/default.css", css);
+  env.files.set("Styles/default.md", css);
   env.files.set(".noteriv/plugins/portable-markdown/config.json", JSON.stringify({
     defaultLanguage: "fr",
     panelMode: "detailed",
-    defaultStyle: "Styles/default.css"
+    defaultStyle: "Styles/default.md"
   }));
   plugin.onUnload();
   await plugin.onLoad(env.api);
@@ -1147,7 +1162,7 @@ test("le processeur pmd applique le style par défaut sans modifier la note avec
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   assert.match(status.className, /ok/, status.textContent);
-  assert.match(status.textContent, /Styles\/default\.css/);
+  assert.match(status.textContent, /Styles\/default\.md/);
   assert.ok(root.children[2].children.length >= 2);
   assert.equal(env.files.get("Notes/Test.md"), markdown);
   assert.equal(env.files.has("Notes/Test.pmd"), false);

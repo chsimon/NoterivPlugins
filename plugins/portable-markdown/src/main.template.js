@@ -129,10 +129,12 @@ function liveCurrentNotePath() {
   return vaultRelativePath(liveFile);
 }
 
-async function listVaultFiles(extension) {
+async function listVaultFiles(extensions) {
   var found = [];
   var visited = 0;
-  var suffix = extension.toLowerCase();
+  var suffixes = (Array.isArray(extensions) ? extensions : [extensions]).map(function(extension) {
+    return extension.toLowerCase();
+  });
   async function walk(dir) {
     var entries = await api.vault.list(dir || "");
     for (var i = 0; i < entries.length; i += 1) {
@@ -146,8 +148,9 @@ async function listVaultFiles(extension) {
       if (isDirectory) {
         if ([".git", ".noteriv", "node_modules", ".trash"].includes(name)) continue;
         await walk(entryPath);
-      } else if (name.toLowerCase().endsWith(suffix)) {
-        found.push(entryPath);
+      } else {
+        var lowerName = name.toLowerCase();
+        if (suffixes.some(function(suffix) { return lowerName.endsWith(suffix); })) found.push(entryPath);
       }
     }
   }
@@ -160,8 +163,14 @@ async function listPmdFiles() {
   return listVaultFiles(".pmd");
 }
 
-async function listCssFiles() {
-  return listVaultFiles(".css");
+function isStyleFilePath(filePath) {
+  return typeof filePath === "string" && /\.(?:css|md)$/i.test(filePath);
+}
+
+async function listStyleFiles() {
+  // Un .md est accepté lorsqu'il contient uniquement du CSS brut. Cela permet
+  // d'utiliser une note Noteriv comme modèle de style partagé dans tout le plugin.
+  return listVaultFiles([".css", ".md"]);
 }
 
 async function uniquePath(desired) {
@@ -761,14 +770,14 @@ function assemblePmd(meta, body, assets, includeDefaultLayout) {
 }
 
 function normalizeStyleCss(css) {
-  if (typeof css !== "string") throw new Error("Le fichier CSS doit contenir du texte UTF-8.");
+  if (typeof css !== "string") throw new Error("Le fichier de style doit contenir du texte UTF-8.");
   var normalized = css.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
-  if (normalized.includes("\0")) throw new Error("Le fichier CSS contient un caractère nul.");
+  if (normalized.includes("\0")) throw new Error("Le fichier de style contient un caractère nul.");
   if (normalized.split("\n").some(function(line) { return line.startsWith("%PMD:"); })) {
     throw new Error("Le CSS ne peut pas contenir de marqueur %PMD: en début de ligne.");
   }
   normalized = normalized.replace(/^\n+/, "").replace(/\n+$/, "");
-  if (!normalized.trim()) throw new Error("Le fichier CSS est vide.");
+  if (!normalized.trim()) throw new Error("Le fichier de style est vide.");
   return normalized;
 }
 
@@ -808,16 +817,16 @@ function replacePmdStyle(source, css) {
 }
 
 async function readStyleFile(file) {
-  if (!file) throw new Error("Choisissez d'abord un fichier .css.");
-  if (!/\.css$/i.test(file.name || "")) throw new Error("Le fichier choisi doit porter l'extension .css.");
-  if (typeof file.arrayBuffer !== "function") throw new Error("Lecture du fichier CSS impossible dans cette version de Noteriv.");
+  if (!file) throw new Error("Choisissez d'abord un fichier .css ou .md.");
+  if (!isStyleFilePath(file.name || "")) throw new Error("Le fichier choisi doit porter l'extension .css ou .md.");
+  if (typeof file.arrayBuffer !== "function") throw new Error("Lecture du fichier de style impossible dans cette version de Noteriv.");
   var buffer = await file.arrayBuffer();
-  if (buffer.byteLength > 2 * 1024 * 1024) throw new Error("Le fichier CSS est trop volumineux (maximum 2 Mo).");
+  if (buffer.byteLength > 2 * 1024 * 1024) throw new Error("Le fichier de style est trop volumineux (maximum 2 Mo).");
   var css;
   try {
     css = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
   } catch (_) {
-    throw new Error("Le fichier CSS doit être encodé en UTF-8.");
+    throw new Error("Le fichier de style doit être encodé en UTF-8.");
   }
   return normalizeStyleCss(css);
 }
@@ -890,7 +899,7 @@ async function loadConfig() {
       if (saved.panelMode === "detailed" || saved.panelMode === "compact") loaded.panelMode = saved.panelMode;
       if (typeof saved.defaultStyle === "string" && saved.defaultStyle) {
         var stylePath = normalizeRelativePath(saved.defaultStyle);
-        if (stylePath && /\.css$/i.test(stylePath)) loaded.defaultStyle = stylePath;
+        if (stylePath && isStyleFilePath(stylePath)) loaded.defaultStyle = stylePath;
       }
     }
   } catch (_) {}
@@ -1032,11 +1041,11 @@ function formatProblems(problems) {
 
 async function readVaultStyle(stylePath) {
   var relative = normalizeRelativePath(stylePath);
-  if (!relative || !/\.css$/i.test(relative)) throw new Error("Choisissez un fichier .css relatif au coffre.");
+  if (!relative || !isStyleFilePath(relative)) throw new Error("Choisissez un fichier .css ou .md relatif au coffre.");
   var css = await api.vault.read(relative);
-  if (css == null) throw new Error("Fichier CSS introuvable : " + relative);
+  if (css == null) throw new Error("Fichier de style introuvable : " + relative);
   if (new TextEncoder().encode(css).length > 2 * 1024 * 1024) {
-    throw new Error("Le fichier CSS est trop volumineux (maximum 2 Mo).");
+    throw new Error("Le fichier de style est trop volumineux (maximum 2 Mo).");
   }
   return normalizeStyleCss(css);
 }
@@ -1837,10 +1846,10 @@ function staticPanelHtml() {
     '<details class="nr-pmd-section">',
     '<summary>Style CSS du document</summary>',
     '<div class="section-body">',
-    '<label class="section-label">Fichier CSS<input type="file" data-role="style-file" accept=".css,text/css"></label>',
-    '<div data-role="style-file-name" class="help file-name">Aucun fichier CSS choisi.</div>',
+    '<label class="section-label">Fichier de style (.css ou .md)<input type="file" data-role="style-file" accept=".css,.md,text/css,text/markdown"></label>',
+    '<div data-role="style-file-name" class="help file-name">Aucun fichier de style choisi.</div>',
     '<div class="row"><button type="button" class="st-test-btn" data-action="apply-style">Appliquer le style</button></div>',
-    '<div class="help">Remplace uniquement %PMD:style dans le document courant, sans enregistrer. Cliquez ensuite sur Fixer la mise en page, puis sur Enregistrer. Les références asset: doivent correspondre à des assets présents.</div>',
+    '<div class="help">Le fichier .md doit contenir uniquement du CSS brut, sans texte Markdown ni fence. Remplace uniquement %PMD:style dans le document courant, sans enregistrer. Cliquez ensuite sur Fixer la mise en page, puis sur Enregistrer. Les références asset: doivent correspondre à des assets présents.</div>',
     '</div>',
     '</details>',
     '<details class="nr-pmd-section">',
@@ -2316,7 +2325,7 @@ function makeDetailedPanel(container) {
   if (elements.styleFile) {
     elements.styleFile.addEventListener("change", function() {
       var file = elements.styleFile.files && elements.styleFile.files[0];
-      elements.styleFileName.textContent = file ? file.name : "Aucun fichier CSS choisi.";
+      elements.styleFileName.textContent = file ? file.name : "Aucun fichier de style choisi.";
     });
   }
   elements.source.addEventListener("input", function() {
@@ -2383,7 +2392,8 @@ function staticCompactPanelHtml() {
   return [
     '<div class="nr-pmd nr-pmd-compact">',
     '<style>', pluginStyles(), '</style>',
-    '<label class="section-label">Style CSS<select class="st-select" data-role="compact-style" aria-label="Style CSS des aperçus PMD"></select></label>',
+    '<label class="section-label">Style CSS (.css ou .md)<select class="st-select" data-role="compact-style" aria-label="Style CSS des aperçus PMD"></select></label>',
+    '<div class="help">Le style initial vient des réglages. Un fichier .md doit contenir uniquement du CSS brut, sans texte Markdown ni fence.</div>',
     '<div class="row"><button type="button" class="st-test-btn" data-action="refresh">Rafraîchir</button><button type="button" class="st-test-btn" data-action="save-pdf">Sauvegarder</button></div>',
     '<div data-role="status" class="status" role="status">Note courante uniquement. Le PMD actif est temporaire.</div>',
     '</div>'
@@ -2427,7 +2437,7 @@ function makeCompactPanel(container) {
   }
 
   async function populateStyles() {
-    var result = await listCssFiles();
+    var result = await listStyleFiles();
     fillStyleSelect(elements.style, result.files, config.defaultStyle, "Style propre au document PMD");
   }
 
@@ -2555,7 +2565,8 @@ function staticSettingsHtml() {
     '<label class="section-label">Importer le moteur officiel <code>pmd.wasm</code><input class="st-text-input" data-role="engine-file" type="file" accept=".wasm,application/wasm"></label>',
     '<p class="help">Si le moteur n’est pas déjà intégré au plugin, téléchargez <code>pmd.wasm</code> depuis <code>https://portablemarkdown.com/pmd.wasm</code>, puis importez-le ici. Il sera conservé en Base64 dans le coffre et restera disponible hors ligne après un redémarrage. Un moteur importé reste prioritaire jusqu’à ce que vous restauriez le moteur intégré.</p>',
     '<label class="section-label">Panneau latéral<select class="st-select" data-role="panel-mode"><option value="detailed">Panneau détaillé</option><option value="compact" selected>Panneau épuré (par défaut)</option></select></label>',
-    '<label class="section-label">Style CSS par défaut pour les aperçus et le panneau épuré<select class="st-select" data-role="default-style"><option value="">Style propre à chaque document PMD</option></select></label>',
+    '<label class="section-label">Style CSS par défaut pour les aperçus et le panneau épuré (.css ou .md)<select class="st-select" data-role="default-style"><option value="">Style propre à chaque document PMD</option></select></label>',
+    '<p class="help">Les fichiers .css et .md du coffre sont listés. Un fichier .md doit contenir uniquement du CSS brut UTF-8, sans texte Markdown ni fence. Ce modèle est appliqué aux aperçus temporaires et aux exports sans modifier la note de style ni les documents PMD.</p>',
     '<label class="section-label">Langue par défaut pour les nouvelles conversions<input class="st-text-input" data-role="language" type="text" maxlength="20"></label>',
     '<div class="row"><button type="button" class="st-test-btn" data-action="save">Enregistrer les réglages</button><button type="button" class="st-test-btn" data-action="test">Tester le moteur</button><button type="button" class="st-test-btn" data-action="restore">Réutiliser le moteur intégré</button></div>',
     '<div data-role="status" class="status" role="status"></div>',
@@ -2576,7 +2587,7 @@ function renderSettings(container) {
     : "Moteur non intégré : importez pmd.wasm ci-dessous, ou utilisez un moteur déjà importé.";
   language.value = config.defaultLanguage;
   panelMode.value = config.panelMode;
-  var styleOptionsReady = listCssFiles().then(function(result) {
+  var styleOptionsReady = listStyleFiles().then(function(result) {
     fillStyleSelect(defaultStyle, result.files, config.defaultStyle, "Style propre à chaque document PMD");
   }).catch(function(error) {
     status.textContent = "Styles CSS impossibles à lister : " + error.message;
@@ -2695,7 +2706,8 @@ module.exports = {
     parseFlowList: parseFlowList,
     engineCompatibilityWarnings: engineCompatibilityWarnings,
     listPmdFiles: listPmdFiles,
-    listCssFiles: listCssFiles,
+    listStyleFiles: listStyleFiles,
+    isStyleFilePath: isStyleFilePath,
     readVaultStyle: readVaultStyle,
     extractPmdCodeBlocks: extractPmdCodeBlocks,
     currentPmdContext: currentPmdContext,

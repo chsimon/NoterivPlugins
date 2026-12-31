@@ -32,9 +32,9 @@
     {
       "id": "portable-markdown",
       "name": "Portable Markdown",
-      "description": "Render ```pmd code blocks as SVG pages, edit PMD in detailed or compact sidebar panels, view sidebar or adjacent resizable SVG previews, apply vault CSS styles, and export PDF to a chosen location. Compact mode uses the current or active split note and temporary PMD. Requires Noteriv desktop v4.10.0+.",
+      "description": "Render ```pmd code blocks as SVG pages, edit PMD in detailed or compact sidebar panels, view sidebar or adjacent resizable SVG previews, apply vault CSS or raw-CSS Markdown styles, and export PDF to a chosen location. Compact mode uses the current or active split note and temporary PMD. Requires Noteriv desktop v4.10.0+.",
       "author": "chsimon",
-      "version": "0.5.3",
+      "version": "0.5.4",
       "dir": "plugins/portable-markdown"
     }
   ]

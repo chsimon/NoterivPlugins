@@ -6,14 +6,14 @@ Edit **Portable Markdown (PMD)** files in Noteriv, render ` ```pmd ` fenced code
 
 - Render complete PMD documents inside ` ```pmd ` code blocks as full-width SVG pages in live preview, reading mode, and split view.
 - Switch between two sidebar panels in **Settings > Portable Markdown**:
-  - **Panneau épuré**, the default, with only a vault CSS selector, **Rafraîchir**, and **Sauvegarder**.
+  - **Panneau épuré**, the default, with only a vault style selector (`.css` or raw-CSS `.md`), **Rafraîchir**, and **Sauvegarder**.
   - **Panneau détaillé**, with the full PMD editor, conversion, validation, layout, sidebar preview and an adjacent, resizable SVG preview panel, and export controls.
 - Work only on the current note in compact mode. The active PMD is temporary and is never edited manually in the panel.
-- Choose a default vault CSS file for code-block previews and the compact panel.
+- Choose a default vault style file (`.css` or `.md` containing raw CSS) for code-block previews and the compact panel.
 - Export the active temporary PMD as PDF to a user-chosen location. The save dialog defaults to the current note's folder in the vault.
-- Find `.pmd` and `.css` files recursively, with no arbitrary 1,000-entry cutoff.
+- Find `.pmd`, `.css`, and `.md` files recursively, with no arbitrary 1,000-entry cutoff.
 - Create, edit, and save PMD documents in the detailed panel.
-- Apply a local CSS file to the current document's `%PMD:style` section without changing its body, metadata, assets, or layout section.
+- Apply a local `.css` or raw-CSS `.md` file to the current document's `%PMD:style` section without changing its body, metadata, assets, or layout section.
 - Keep unsaved detailed-panel drafts when closing the panel, switching files, creating a new document, or converting a note.
 - Read a detailed-panel file again before overwriting it and ask for confirmation if it changed elsewhere.
 - Check the PMD 0.1 container locally and validate documents with the official `pmd.wasm` engine.
@@ -29,7 +29,7 @@ Edit **Portable Markdown (PMD)** files in Noteriv, render ` ```pmd ` fenced code
 
 - Noteriv desktop v4.10.0 or newer.
 - A `main.js` built with the official engine and fonts is recommended. Importing only `pmd.wasm` enables validation but does not provide the official fonts and default layout.
-- The compact panel, vault CSS selector, and native PDF save dialog are desktop features. Mobile has a reduced plugin sandbox and is not the target of version 0.5.3.
+- The compact panel, vault style selector, and native PDF save dialog are desktop features. Mobile has a reduced plugin sandbox and is not the target of version 0.5.4.
 
 ## Installation
 
@@ -48,10 +48,12 @@ Noteriv downloads only `manifest.json` and `main.js` for community plugins. The 
 **Settings > Portable Markdown** provides:
 
 - **Panneau latéral**: **Panneau épuré** by default, or **Panneau détaillé**.
-- **Style CSS par défaut**: a `.css` file from the vault, or **Style propre à chaque document PMD** when the field is empty.
+- **Style CSS par défaut**: a `.css` or `.md` file from the vault, or **Style propre à chaque document PMD** when the field is empty.
 - The existing default language and offline engine controls.
 
-Saving a changed panel mode or default style replaces the sidebar registration and immediately remounts an open panel with the new settings. Existing code-block previews can then be updated with **Rafraîchir**.
+A `.md` style file must contain **only raw UTF-8 CSS**, without Markdown prose, headings, or code fences. This lets a Noteriv note serve as the shared default style for the compact panel and code-block previews. The style note itself is never changed.
+
+Saving a changed panel mode or default style replaces the sidebar registration and immediately remounts an open panel with the new settings. The saved `.css` or `.md` path is reloaded on the next plugin start. Existing code-block previews can then be updated with **Rafraîchir**.
 
 ### Preview PMD inside a note
 
@@ -84,7 +86,7 @@ The compact panel reads the note returned by `api.app.currentFile` at action tim
 
 - The active PMD is the current `.pmd` document itself, or a ` ```pmd ` block in the current or active split Markdown note.
 - With several blocks, the active block is the last one clicked or rendered; otherwise the first block is used.
-- The CSS selector lists vault `.css` files recursively. The initial value is the default style from Settings.
+- The CSS selector lists vault `.css` and raw-CSS `.md` files recursively. The initial value is the default style from Settings.
 - **Rafraîchir** re-reads the current note, or uses the latest rendered sources in the active split note, and updates only that note's rendered code-block previews with the selected CSS.
 - **Sauvegarder** prepares a fresh temporary PMD from the active block and the selected CSS, then exports its PDF.
 
@@ -107,7 +109,7 @@ If the native dialog or binary writer is unavailable, the plugin falls back to a
 The detailed panel keeps the full workflow:
 
 1. Convert a Markdown note or choose an existing `.pmd` file.
-2. Edit the source, apply a local CSS file, validate, record layout, or recalculate formulas.
+2. Edit the source, apply a local `.css` or raw-CSS `.md` file, validate, record layout, or recalculate formulas.
 3. Click **Enregistrer** to write the `.pmd` file.
 4. Use **Aperçu latéral** for the existing sidebar preview, **Grand aperçu** for the adjacent SVG panel, **Exporter PDF**, or **Extraire en .md**.
 
@@ -117,9 +119,9 @@ Unsaved panel text is kept in memory and can be restored after closing the panel
 
 Before overwriting the loaded file, the plugin reads it again. If it changed or disappeared elsewhere, the panel asks for confirmation. Cancelling preserves the draft.
 
-### CSS limits
+### Style file limits
 
-Vault and local CSS files must be UTF-8 and no larger than 2 MB. CSS lines cannot start with `%PMD:`, which prevents accidental injection of PMD sections. Every `url(asset:...)` reference must match an asset already present in the document. Choosing a CSS file does not import font files automatically.
+Vault and local `.css` and `.md` style files must be UTF-8 and no larger than 2 MB. A `.md` style file contains raw CSS only, not a fenced code block or a Markdown document with embedded CSS. CSS lines cannot start with `%PMD:`, which prevents accidental injection of PMD sections. Every `url(asset:...)` reference must match an asset already present in the document. Choosing a style file does not import font files automatically.
 
 ## Offline behavior and engine selection
 
