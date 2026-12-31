@@ -7,7 +7,7 @@ Edit **Portable Markdown (PMD)** files in Noteriv, render ` ```pmd ` fenced code
 - Render complete PMD documents inside ` ```pmd ` code blocks as full-width SVG pages in live preview, reading mode, and split view.
 - Switch between two sidebar panels in **Settings > Portable Markdown**:
   - **Panneau épuré**, the default, with only a vault CSS selector, **Rafraîchir**, and **Sauvegarder**.
-  - **Panneau détaillé**, with the full PMD editor, conversion, validation, layout, sidebar and fullscreen SVG previews, and export controls.
+  - **Panneau détaillé**, with the full PMD editor, conversion, validation, layout, sidebar preview and an adjacent, resizable SVG preview panel, and export controls.
 - Work only on the current note in compact mode. The active PMD is temporary and is never edited manually in the panel.
 - Choose a default vault CSS file for code-block previews and the compact panel.
 - Export the active temporary PMD as PDF to a user-chosen location. The save dialog defaults to the current note's folder in the vault.
@@ -17,7 +17,7 @@ Edit **Portable Markdown (PMD)** files in Noteriv, render ` ```pmd ` fenced code
 - Keep unsaved detailed-panel drafts when closing the panel, switching files, creating a new document, or converting a note.
 - Read a detailed-panel file again before overwriting it and ask for confirmation if it changed elsewhere.
 - Check the PMD 0.1 container locally and validate documents with the official `pmd.wasm` engine.
-- Preview generated SVG pages in the sidebar or in a scrollable fullscreen viewer, export PDF, record layout, and recalculate formulas in the detailed panel.
+- Preview generated SVG pages in the sidebar or in a second, adjacent resizable panel, export PDF, record layout, and recalculate formulas in the detailed panel.
 - Convert the current Markdown note to PMD using `api.app.currentFile` at click time, and extract a PMD body to Markdown.
 - Preserve fenced code blocks, indented code, and inline code during conversion.
 - Embed local textual SVG images as UTF-8 assets.
@@ -29,7 +29,7 @@ Edit **Portable Markdown (PMD)** files in Noteriv, render ` ```pmd ` fenced code
 
 - Noteriv desktop v4.10.0 or newer.
 - A `main.js` built with the official engine and fonts is recommended. Importing only `pmd.wasm` enables validation but does not provide the official fonts and default layout.
-- The compact panel, vault CSS selector, and native PDF save dialog are desktop features. Mobile has a reduced plugin sandbox and is not the target of version 0.5.2.
+- The compact panel, vault CSS selector, and native PDF save dialog are desktop features. Mobile has a reduced plugin sandbox and is not the target of version 0.5.3.
 
 ## Installation
 
@@ -109,9 +109,9 @@ The detailed panel keeps the full workflow:
 1. Convert a Markdown note or choose an existing `.pmd` file.
 2. Edit the source, apply a local CSS file, validate, record layout, or recalculate formulas.
 3. Click **Enregistrer** to write the `.pmd` file.
-4. Use **Aperçu latéral** for the existing sidebar preview, **Grand aperçu** for the fullscreen SVG viewer, **Exporter PDF**, or **Extraire en .md**.
+4. Use **Aperçu latéral** for the existing sidebar preview, **Grand aperçu** for the adjacent SVG panel, **Exporter PDF**, or **Extraire en .md**.
 
-**Grand aperçu** opens a modal viewer containing every generated SVG page, sized up to 1,100 px wide with vertical scrolling. Close it with **Fermer** or **Échap**; focus returns to the previously active control. It uses independent image URLs and does not change the sidebar preview, the PMD source, or any vault file.
+**Grand aperçu** opens a second Noteriv plugin panel beside the detailed panel, which remains open. It contains every generated SVG page with vertical scrolling. Drag the panel's left edge to resize it, double-click that edge to reset its width, or focus the separator and use the left and right arrow keys. Close it with the panel's **×** button or its ribbon button. It uses independent image URLs and does not change the sidebar preview, the PMD source, or any vault file.
 
 Unsaved panel text is kept in memory and can be restored after closing the panel, switching files, clicking **Nouveau**, or converting a note. Drafts last for the current application session, not across a full application restart.
 
@@ -153,7 +153,7 @@ node --check main.js
 node --test tests/test.js
 ```
 
-The suite contains 47 tests. Without `pmd.wasm` and all five fonts, the three real-engine tests are explicitly skipped. A full build should run all 47 tests, including official engine validation, SVG generation, stale-layout detection, default-style code-block rendering, panel remounting, split-view refresh, fullscreen SVG viewing, and confirmation that the note remains unchanged.
+The suite contains 47 tests. Without `pmd.wasm` and all five fonts, the three real-engine tests are explicitly skipped. A full build should run all 47 tests, including official engine validation, SVG generation, stale-layout detection, default-style code-block rendering, panel remounting, split-view refresh, adjacent SVG panel viewing and resizing, and confirmation that the note remains unchanged.
 
 To compile the official engine and fonts, run `./build-pmd-wasm.sh` with Git, Node.js, rustup, and network access available. See `build-pmd-wasm.sh` for the pinned official build steps. Run `node build.js` again after changing `src/main.template.js` and before publishing `main.js`.
 

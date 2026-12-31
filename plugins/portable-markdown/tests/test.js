@@ -78,6 +78,7 @@ class FakeElement {
     this.listeners = Object.create(null);
     this.queries = Object.create(null);
     this.dataset = {};
+    this.style = {};
     this.value = "";
     this.textContent = "";
     this.className = "";
@@ -85,6 +86,7 @@ class FakeElement {
     this.disabled = false;
     this.confirm = null;
     this.parentNode = null;
+    this.parentElement = null;
   }
   addEventListener(type, listener) {
     (this.listeners[type] || (this.listeners[type] = [])).push(listener);
@@ -98,13 +100,19 @@ class FakeElement {
   }
   append(...children) {
     for (const child of children) {
-      if (child && typeof child === "object") child.parentNode = this;
+      if (child && typeof child === "object") {
+        child.parentNode = this;
+        child.parentElement = this;
+      }
       this.children.push(child);
     }
   }
   replaceChildren(...children) {
     for (const child of this.children) {
-      if (child && typeof child === "object") child.parentNode = null;
+      if (child && typeof child === "object") {
+        child.parentNode = null;
+        child.parentElement = null;
+      }
     }
     this.children = [];
     this.value = "";
@@ -120,6 +128,7 @@ class FakeElement {
     if (!this.parentNode) return;
     this.parentNode.children = this.parentNode.children.filter((child) => child !== this);
     this.parentNode = null;
+    this.parentElement = null;
   }
   click() { return this.emit("click"); }
 }
@@ -466,7 +475,8 @@ test("restaurer le moteur intégré gère les builds avec ou sans moteur embarqu
 
 test("Noteriv enregistre les commandes et la commande convertit sans écraser", async () => {
   assert.equal(env.commands.size, 4);
-  assert.equal(env.panels.size, 1);
+  assert.equal(env.panels.size, 2);
+  assert.equal(env.panels.get("pmd-large-preview").title, "Grand aperçu PMD");
   assert.equal(env.settings.size, 1);
   env.setEditorContent("# Ma note\n\nTexte.");
   await env.commands.get("convert-current").callback();
@@ -480,6 +490,8 @@ test("l’icône et les styles du panneau suivent les conventions de Noteriv", (
   assert.match(panel.icon, /^<svg[\s>]/);
   assert.match(panel.icon, /stroke="currentColor"/);
   assert.equal(panel.title, "Panneau détaillé");
+  assert.notEqual(env.panels.get("pmd-large-preview").icon, panel.icon);
+  assert.match(env.panels.get("pmd-large-preview").icon, /M12 4v16/);
   assert.equal(env.commands.get("convert-current").icon, panel.icon);
   assert.equal(env.codeBlockProcessors.has("pmd"), true);
   const html = plugin._test.staticPanelHtml() + plugin._test.staticSettingsHtml();
@@ -499,18 +511,32 @@ test("l’icône et les styles du panneau suivent les conventions de Noteriv", (
   assert.doesNotMatch(html, /--border-primary|background:var\(--bg-primary|background:var\(--bg-secondary|rgba\(0,0,0/);
 });
 
-test("le grand aperçu affiche toutes les pages SVG dans une boîte de dialogue plein écran", async () => {
-  createPanelHarness();
+test("le grand aperçu ouvre un volet adjacent redimensionnable sans pop-up", async () => {
+  const host = new FakeElement("div");
+  host.className = "outline-panel plugin-panel";
+  host.getBoundingClientRect = () => ({ width: Number.parseFloat(host.style.width) || 480 });
+  const container = new FakeElement("div");
+  container.className = "plugin-panel-body";
+  host.append(container);
+  const ribbon = new FakeElement("button");
+  ribbon.className = "ribbon-btn";
+  ribbon.title = "Grand aperçu PMD";
+  ribbon.addEventListener("click", () => {
+    ribbon.className = ribbon.className.includes("ribbon-btn-active") ? "ribbon-btn" : "ribbon-btn ribbon-btn-active";
+  });
   const listeners = Object.create(null);
-  document.activeElement = null;
-  document.addEventListener = (type, listener) => {
-    (listeners[type] || (listeners[type] = [])).push(listener);
+  global.document = {
+    createElement: (tagName) => new FakeElement(tagName),
+    body: new FakeElement("body"),
+    querySelector: (selector) => selector === 'button[title="Grand aperçu PMD"]' ? ribbon : null,
+    addEventListener: (type, listener) => {
+      (listeners[type] || (listeners[type] = [])).push(listener);
+    },
+    removeEventListener: (type, listener) => {
+      listeners[type] = (listeners[type] || []).filter((candidate) => candidate !== listener);
+    }
   };
-  document.removeEventListener = (type, listener) => {
-    listeners[type] = (listeners[type] || []).filter((candidate) => candidate !== listener);
-  };
-  const previousFocus = new FakeElement("button");
-  previousFocus.focus();
+  global.window = { innerWidth: 1200 };
   const revoked = [];
   let urlSequence = 0;
   const originalCreateObjectURL = URL.createObjectURL;
@@ -527,64 +553,69 @@ test("le grand aperçu affiche toutes les pages SVG dans une boîte de dialogue 
   };
 
   try {
-    const close = plugin._test.openLargePmdPreview(file, "Notes/Test.pmd");
-    assert.equal(typeof close, "function");
-    assert.equal(document.body.children.length, 1);
-    const overlay = document.body.children[0];
-    assert.equal(overlay.className, "nr-pmd-large-viewer");
-    assert.equal(overlay.role, "dialog");
-    assert.equal(overlay["aria-modal"], "true");
-    assert.match(overlay.children[0].textContent, /position:fixed/);
-    assert.match(overlay.children[0].textContent, /width:min\(1100px,100%\)/);
-    const shell = overlay.children[1];
-    const header = shell.children[0];
-    const pages = shell.children[1];
-    const closeButton = header.children[1];
-    assert.equal(header.children[0].textContent, "Notes/Test.pmd · 2 page(s) · SVG");
+    assert.equal(env.panels.has("pmd-panel"), true);
+    assert.equal(env.panels.has("pmd-large-preview"), true);
+    const opened = await plugin._test.openLargePmdPreview(file, "Notes/Test.pmd");
+    assert.equal(opened, true);
+    assert.match(ribbon.className, /ribbon-btn-active/);
+    assert.equal(env.panels.has("pmd-panel"), true, "Le panneau principal reste enregistré");
+    assert.equal(document.body.children.length, 0, "Aucune pop-up n'est ajoutée au body");
+
+    const cleanup = env.panels.get("pmd-large-preview").render(container);
+    assert.equal(typeof cleanup, "function");
+    assert.match(host.className, /nr-pmd-large-panel-host/);
+    assert.match(container.className, /nr-pmd-large-panel-body/);
+    const root = container.children[0];
+    assert.equal(root.className, "nr-pmd-large-panel");
+    const style = root.children[0];
+    const title = root.children[1];
+    const pages = root.children[2];
+    const resizer = root.children[3];
+    assert.doesNotMatch(style.textContent, /position:fixed|nr-pmd-large-viewer|aria-modal/);
+    assert.match(style.textContent, /\.plugin-panel\.nr-pmd-large-panel-host/);
+    assert.equal(title.textContent, "Notes/Test.pmd · 2 page(s) · SVG");
     assert.equal(pages.className, "nr-pmd-large-pages");
     assert.equal(pages.tabindex, "0");
-    assert.equal(pages["aria-label"], "Pages SVG du document");
+    assert.equal(resizer.role, "separator");
     const images = pages.children.filter((child) => child.className === "page");
     const labels = pages.children.filter((child) => child.className === "label");
     assert.equal(images.length, 2);
     assert.deepEqual(images.map((image) => image.src), ["blob:pmd-1", "blob:pmd-2"]);
     assert.deepEqual(labels.map((label) => label.textContent), ["Page I", "Page II"]);
-    assert.equal(document.activeElement, closeButton);
 
-    pages.focus();
-    let prevented = false;
-    for (const listener of [...(listeners.keydown || [])]) {
-      listener({ key: "Tab", shiftKey: false, preventDefault: () => { prevented = true; } });
-    }
-    assert.equal(prevented, true);
-    assert.equal(document.activeElement, closeButton);
-
-    prevented = false;
-    for (const listener of [...(listeners.keydown || [])]) {
-      listener({ key: "Tab", shiftKey: true, preventDefault: () => { prevented = true; } });
-    }
-    assert.equal(prevented, true);
-    assert.equal(document.activeElement, pages);
-
-    prevented = false;
-    for (const listener of [...(listeners.keydown || [])]) {
-      listener({ key: "Escape", preventDefault: () => { prevented = true; } });
-    }
-    assert.equal(prevented, true);
-    assert.equal(document.body.children.length, 0);
-    assert.equal(overlay.parentNode, null);
+    const secondFile = {
+      info: { valid: true, title: "Autre document", pages: 1, labels: ["1"] },
+      page: () => '<svg xmlns="http://www.w3.org/2000/svg"><text>Autre</text></svg>'
+    };
+    await plugin._test.openLargePmdPreview(secondFile, "Notes/Autre.pmd");
     assert.deepEqual(revoked, ["blob:pmd-1", "blob:pmd-2"]);
-    assert.equal((listeners.keydown || []).length, 0);
-    assert.equal(document.activeElement, previousFocus);
+    assert.equal(title.textContent, "Notes/Autre.pmd · 1 page(s) · SVG");
+    assert.deepEqual(pages.children.filter((child) => child.className === "page").map((image) => image.src), ["blob:pmd-3"]);
+    assert.match(ribbon.className, /ribbon-btn-active/, "Une nouvelle ouverture ne referme pas le volet");
 
-    plugin._test.openLargePmdPreview(file);
-    const secondOverlay = document.body.children[0];
-    const secondCloseButton = secondOverlay.children[1].children[0].children[1];
-    await secondCloseButton.click();
-    assert.equal(document.body.children.length, 0);
-    assert.equal((listeners.keydown || []).length, 0);
-  } finally {
+    let prevented = false;
+    resizer.listeners.mousedown[0]({ button: 0, clientX: 800, preventDefault: () => { prevented = true; } });
+    assert.equal(prevented, true);
+    assert.equal(listeners.mousemove.length, 1);
+    listeners.mousemove[0]({ clientX: 700 });
+    assert.equal(host.style.width, "580px");
+    listeners.mouseup[0]({});
+    assert.equal(listeners.mousemove.length, 0);
+    assert.equal(listeners.mouseup.length, 0);
+    resizer.listeners.keydown[0]({ key: "ArrowLeft", preventDefault: () => {} });
+    assert.equal(host.style.width, "620px");
+    resizer.listeners.dblclick[0]({ preventDefault: () => {} });
+    assert.equal(host.style.width, "");
+
     plugin._test.closeLargePmdPreview();
+    assert.doesNotMatch(ribbon.className, /ribbon-btn-active/);
+    assert.equal(container.children.length, 0);
+    assert.deepEqual(revoked, ["blob:pmd-1", "blob:pmd-2", "blob:pmd-3"]);
+    assert.doesNotMatch(host.className, /nr-pmd-large-panel-host/);
+    assert.equal(document.body.children.length, 0);
+    cleanup();
+  } finally {
+    plugin._test.resetLargePmdPreview();
     URL.createObjectURL = originalCreateObjectURL;
     URL.revokeObjectURL = originalRevokeObjectURL;
   }
@@ -860,6 +891,8 @@ test("le panneau épuré est le défaut et se limite aux trois contrôles demand
     defaultStyle: ""
   });
   assert.equal(env.panels.get("pmd-panel").title, "Panneau épuré");
+  assert.equal(env.panels.size, 1);
+  assert.equal(env.panels.has("pmd-large-preview"), false);
   assert.equal(env.codeBlockProcessors.has("pmd"), true);
   const html = plugin._test.staticCompactPanelHtml();
   assert.match(html, /data-role="compact-style"/);
@@ -894,6 +927,7 @@ test("les réglages persistent le mode et le style par défaut puis rechargent l
   assert.equal(saved.panelMode, "compact");
   assert.equal(saved.defaultStyle, "Styles/default.css");
   assert.equal(env.panels.get("pmd-panel").title, "Panneau épuré");
+  assert.equal(env.panels.has("pmd-large-preview"), false);
   assert.notEqual(env.panels.get("pmd-panel").render, previousRender, "PluginMount doit recevoir une nouvelle fonction render");
   assert.match(harness.roles.status.textContent, /Panneau épuré/);
 

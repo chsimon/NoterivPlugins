@@ -20,6 +20,9 @@ var cachedWasmBytes = null;
 var changeTimer = null;
 var panelCleanup = null;
 var largePreviewCleanup = null;
+var largePreviewRefresh = null;
+var largePreviewFile = null;
+var largePreviewTitle = "";
 var activePanel = null;
 var currentFileHint = null;
 var panelDrafts = Object.create(null);
@@ -30,6 +33,9 @@ var activePmdBlock = null;
 var pmdBlockSequence = 0;
 var CONFIG_PATH = ".noteriv/plugins/portable-markdown/config.json";
 var WASM_CACHE_PATH = ".noteriv/plugins/portable-markdown/pmd-wasm.base64";
+var LARGE_PREVIEW_PANEL_ID = "pmd-large-preview";
+var LARGE_PREVIEW_PANEL_TITLE = "Grand aperçu PMD";
+var LARGE_PREVIEW_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16M7 8h2M15 8h4"/></svg>';
 var PMD_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.4 2h13.5v14.4H5.4Z" stroke-width="2.93"/><path d="M8.7 9.8V5l2 2.4L12.7 5v4.8"/><path d="M3.6 12.9c-1 0-1.8.8-1.8 1.8v5.8c0 1 .8 1.8 1.8 1.8h16.9c1 0 1.8-.8 1.8-1.8v-5.8c0-1-.8-1.8-1.8-1.8" stroke-width="2.87"/></svg>';
 var SECTION_NAMES = ["meta", "body", "style", "asset", "layout", "form", "comments", "signature", "end"];
 var SECTION_RANK = { meta: 0, body: 1, style: 2, asset: 3, layout: 4, form: 5, comments: 6, signature: 7, end: 8 };
@@ -1571,112 +1577,239 @@ function pluginStyles() {
 
 function largePreviewStyles() {
   return [
-    '.nr-pmd-large-viewer{position:fixed;inset:0;z-index:100000;display:flex;padding:24px;background:var(--bg-primary,#181825);color:var(--text-primary,#fff);font-family:var(--text-font,var(--font-sans,"Inter",system-ui,sans-serif))}',
-    '.nr-pmd-large-viewer *{box-sizing:border-box}',
-    '.nr-pmd-large-shell{display:flex;flex-direction:column;width:min(1400px,100%);height:100%;min-height:0;margin:auto;overflow:hidden;border:1px solid var(--border,#45475a);border-radius:10px;background:var(--bg-primary,#181825);box-shadow:0 16px 60px rgba(0,0,0,.45)}',
-    '.nr-pmd-large-header{display:flex;flex:0 0 auto;align-items:center;justify-content:space-between;gap:16px;padding:12px 16px;border-bottom:1px solid var(--border,#45475a)}',
-    '.nr-pmd-large-title{min-width:0;font-size:16px;font-weight:600;line-height:1.4;overflow-wrap:anywhere}',
-    '.nr-pmd-large-close{flex:0 0 auto;padding:6px 14px;border:1px solid var(--border,#45475a);border-radius:6px;background:transparent;color:inherit;font:inherit;font-size:13px;cursor:pointer}',
-    '.nr-pmd-large-close:hover,.nr-pmd-large-close:focus-visible{border-color:var(--accent,#89b4fa);outline:1px solid var(--accent,#89b4fa);outline-offset:2px}',
-    '.nr-pmd-large-pages{display:flex;flex:1 1 auto;min-height:0;flex-direction:column;align-items:center;gap:20px;overflow:auto;padding:24px;background:var(--bg-secondary,#11111b)}',
-    '.nr-pmd-large-pages .label{color:var(--text-muted,#a6adc8);font-size:12px;text-align:center}',
-    '.nr-pmd-large-pages .page{display:block;width:min(1100px,100%);max-width:none;height:auto;background:#fff;box-shadow:0 4px 18px rgba(0,0,0,.35)}',
-    '@media(max-width:700px){.nr-pmd-large-viewer{padding:0}.nr-pmd-large-shell{border:0;border-radius:0}.nr-pmd-large-pages{padding:12px}}'
+    '.plugin-panel.nr-pmd-large-panel-host{position:relative;width:clamp(320px,35vw,720px);min-width:320px;max-width:70vw;flex:0 0 auto;overflow:visible}',
+    '.plugin-panel-body.nr-pmd-large-panel-body{min-height:0;padding:0;overflow:hidden}',
+    '.nr-pmd-large-panel{position:relative;display:flex;flex-direction:column;height:100%;min-height:0;background:var(--bg-secondary);color:var(--text-primary);font-family:var(--text-font,var(--font-sans,"Inter",system-ui,sans-serif))}',
+    '.nr-pmd-large-panel *{box-sizing:border-box}',
+    '.nr-pmd-large-title{flex:0 0 auto;padding:8px 12px;border-bottom:1px solid var(--border);color:var(--text-secondary);font-size:12px;line-height:1.4;overflow-wrap:anywhere}',
+    '.nr-pmd-large-pages{display:flex;flex:1 1 auto;min-height:0;flex-direction:column;align-items:center;gap:20px;overflow:auto;padding:20px;background:var(--bg-primary)}',
+    '.nr-pmd-large-pages .label{color:var(--text-muted);font-size:12px;text-align:center}',
+    '.nr-pmd-large-pages .page{display:block;width:100%;max-width:1100px;height:auto;background:#fff;box-shadow:0 4px 18px rgba(0,0,0,.35)}',
+    '.nr-pmd-large-empty{max-width:340px;margin:auto;padding:24px;color:var(--text-muted);font-size:12px;line-height:1.55;text-align:center}',
+    '.nr-pmd-large-resizer{position:absolute;z-index:2;top:0;bottom:0;left:0;width:6px;cursor:col-resize;touch-action:none;user-select:none}',
+    '.nr-pmd-large-resizer:hover,.nr-pmd-large-resizer:focus-visible{background:color-mix(in srgb,var(--accent) 45%,transparent);outline:none}',
+    '@media(max-width:900px){.plugin-panel.nr-pmd-large-panel-host{width:320px;min-width:320px}.nr-pmd-large-pages{padding:12px}}'
   ].join("");
 }
 
+function addLargePreviewClass(element, name) {
+  if (!element) return;
+  var classes = (element.className || "").split(/\s+/).filter(Boolean);
+  if (!classes.includes(name)) classes.push(name);
+  element.className = classes.join(" ");
+}
+
+function removeLargePreviewClass(element, name) {
+  if (!element) return;
+  element.className = (element.className || "").split(/\s+/).filter(function(className) {
+    return className && className !== name;
+  }).join(" ");
+}
+
+function largePreviewRibbonButton() {
+  if (typeof document === "undefined" || typeof document.querySelector !== "function") return null;
+  return document.querySelector('button[title="' + LARGE_PREVIEW_PANEL_TITLE + '"]');
+}
+
+function largePreviewRibbonOpen(button) {
+  return Boolean(button && (" " + (button.className || "") + " ").includes(" ribbon-btn-active "));
+}
+
+async function setLargePreviewPanelOpen(open) {
+  // L'API de plugins ne expose pas l'ouverture d'un panneau. Son bouton de
+  // ruban est le contrôle Noteriv qui ajoute ce panneau sans fermer les autres.
+  for (var attempt = 0; attempt < 20; attempt += 1) {
+    var button = largePreviewRibbonButton();
+    if (button) {
+      if (largePreviewRibbonOpen(button) !== open) button.click();
+      return true;
+    }
+    if (!open) return false;
+    await new Promise(function(resolve) { setTimeout(resolve, 50); });
+  }
+  throw new Error("Le volet Grand aperçu PMD est introuvable dans le ruban Noteriv.");
+}
+
+async function openLargePmdPreview(file, documentTitle) {
+  if (!file || !file.info || !file.info.valid) throw new Error("Le document PMD ne produit pas un aperçu valide.");
+  if (typeof document === "undefined") throw new Error("Le grand aperçu nécessite l'interface desktop de Noteriv.");
+  largePreviewFile = file;
+  largePreviewTitle = documentTitle || file.info.title || "Document PMD";
+  if (largePreviewRefresh) largePreviewRefresh();
+  await setLargePreviewPanelOpen(true);
+  return true;
+}
+
 function closeLargePmdPreview() {
+  var button = largePreviewRibbonButton();
+  if (largePreviewRibbonOpen(button)) button.click();
   if (!largePreviewCleanup) return;
   var cleanup = largePreviewCleanup;
   largePreviewCleanup = null;
   cleanup();
 }
 
-function openLargePmdPreview(file, documentTitle) {
-  if (!file || !file.info || !file.info.valid) throw new Error("Le document PMD ne produit pas un aperçu valide.");
-  if (typeof document === "undefined" || !document.body) throw new Error("Le grand aperçu nécessite l'interface desktop de Noteriv.");
+function resetLargePmdPreview() {
   closeLargePmdPreview();
+  largePreviewFile = null;
+  largePreviewTitle = "";
+}
 
-  var previousFocus = document.activeElement;
-  var urls = [];
-  var overlay = document.createElement("div");
-  overlay.className = "nr-pmd-large-viewer";
-  overlay.setAttribute("role", "dialog");
-  overlay.setAttribute("aria-modal", "true");
-  overlay.setAttribute("aria-label", "Grand aperçu du document PMD");
+function renderLargePmdPreview(container) {
+  if (largePreviewCleanup) {
+    var previousCleanup = largePreviewCleanup;
+    largePreviewCleanup = null;
+    previousCleanup();
+  }
+  var host = container.parentElement || null;
+  addLargePreviewClass(host, "nr-pmd-large-panel-host");
+  addLargePreviewClass(container, "nr-pmd-large-panel-body");
+
+  var root = document.createElement("div");
+  root.className = "nr-pmd-large-panel";
   var style = document.createElement("style");
   style.textContent = largePreviewStyles();
-  var shell = document.createElement("div");
-  shell.className = "nr-pmd-large-shell";
-  var header = document.createElement("div");
-  header.className = "nr-pmd-large-header";
   var title = document.createElement("div");
   title.className = "nr-pmd-large-title";
-  title.textContent = (documentTitle || file.info.title || "Document PMD") + " · " + file.info.pages + " page(s) · SVG";
-  var closeButton = document.createElement("button");
-  closeButton.type = "button";
-  closeButton.className = "nr-pmd-large-close";
-  closeButton.textContent = "Fermer";
-  closeButton.setAttribute("aria-label", "Fermer le grand aperçu");
   var pages = document.createElement("div");
   pages.className = "nr-pmd-large-pages";
   pages.setAttribute("tabindex", "0");
   pages.setAttribute("aria-label", "Pages SVG du document");
-  header.append(title, closeButton);
-  shell.append(header, pages);
-  overlay.append(style, shell);
+  var resizer = document.createElement("div");
+  resizer.className = "nr-pmd-large-resizer";
+  resizer.setAttribute("role", "separator");
+  resizer.setAttribute("aria-orientation", "vertical");
+  resizer.setAttribute("aria-label", "Redimensionner le grand aperçu");
+  resizer.setAttribute("tabindex", "0");
+  resizer.title = "Glisser pour redimensionner ; double-clic pour réinitialiser";
+  root.append(style, title, pages, resizer);
+  container.replaceChildren(root);
 
-  try {
-    for (var index = 0; index < file.info.pages; index += 1) {
-      var label = document.createElement("div");
-      label.className = "label";
-      label.textContent = "Page " + ((file.info.labels && file.info.labels[index]) || index + 1);
-      var image = document.createElement("img");
-      image.className = "page";
-      image.alt = "Page " + (index + 1) + " du document PMD en grand format";
-      var blob = new Blob([file.page(index)], { type: "image/svg+xml" });
-      var url = URL.createObjectURL(blob);
-      urls.push(url);
-      image.src = url;
-      pages.append(label, image);
-    }
-  } catch (error) {
+  var urls = [];
+  var disposed = false;
+  var dragMove = null;
+  var dragUp = null;
+
+  function revokeUrls() {
     urls.forEach(function(url) { URL.revokeObjectURL(url); });
+    urls = [];
+  }
+
+  function draw() {
+    if (disposed) return;
+    revokeUrls();
+    pages.replaceChildren();
+    var file = largePreviewFile;
+    var valid = Boolean(file && file.info && file.info.valid);
+    title.textContent = valid
+      ? (largePreviewTitle || file.info.title || "Document PMD") + " · " + file.info.pages + " page(s) · SVG"
+      : "Aucun document PMD";
+    if (!valid) {
+      var empty = document.createElement("div");
+      empty.className = "nr-pmd-large-empty";
+      empty.textContent = "Utilisez Grand aperçu dans le Panneau détaillé. Ce volet restera ouvert à côté du panneau principal.";
+      pages.append(empty);
+      return;
+    }
+    try {
+      for (var index = 0; index < file.info.pages; index += 1) {
+        var label = document.createElement("div");
+        label.className = "label";
+        label.textContent = "Page " + ((file.info.labels && file.info.labels[index]) || index + 1);
+        var image = document.createElement("img");
+        image.className = "page";
+        image.alt = "Page " + (index + 1) + " du document PMD en grand format";
+        var blob = new Blob([file.page(index)], { type: "image/svg+xml" });
+        var url = URL.createObjectURL(blob);
+        urls.push(url);
+        image.src = url;
+        pages.append(label, image);
+      }
+    } catch (error) {
+      revokeUrls();
+      throw error;
+    }
+  }
+
+  function hostWidth() {
+    return host && typeof host.getBoundingClientRect === "function"
+      ? host.getBoundingClientRect().width
+      : 480;
+  }
+
+  function setHostWidth(width) {
+    if (!host) return;
+    var viewport = typeof window !== "undefined" && window.innerWidth ? window.innerWidth : 1200;
+    var maximum = Math.max(320, Math.floor(viewport * 0.7));
+    var clamped = Math.max(320, Math.min(maximum, Math.round(width)));
+    host.style.width = clamped + "px";
+    host.style.minWidth = clamped + "px";
+  }
+
+  function resetHostWidth() {
+    if (!host) return;
+    host.style.width = "";
+    host.style.minWidth = "";
+  }
+
+  function stopDrag() {
+    if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+      if (dragMove) document.removeEventListener("mousemove", dragMove);
+      if (dragUp) document.removeEventListener("mouseup", dragUp);
+    }
+    dragMove = null;
+    dragUp = null;
+  }
+
+  resizer.addEventListener("mousedown", function(event) {
+    if (!host || (typeof event.button === "number" && event.button !== 0)) return;
+    event.preventDefault();
+    var startX = event.clientX;
+    var startWidth = hostWidth();
+    dragMove = function(moveEvent) {
+      if (typeof moveEvent.preventDefault === "function") moveEvent.preventDefault();
+      setHostWidth(startWidth + startX - moveEvent.clientX);
+    };
+    dragUp = stopDrag;
+    document.addEventListener("mousemove", dragMove);
+    document.addEventListener("mouseup", dragUp);
+  });
+  resizer.addEventListener("dblclick", function(event) {
+    event.preventDefault();
+    resetHostWidth();
+  });
+  resizer.addEventListener("keydown", function(event) {
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault();
+      setHostWidth(hostWidth() + (event.key === "ArrowLeft" ? 40 : -40));
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      resetHostWidth();
+    }
+  });
+
+  function cleanup() {
+    if (disposed) return;
+    disposed = true;
+    stopDrag();
+    revokeUrls();
+    if (largePreviewRefresh === draw) largePreviewRefresh = null;
+    if (largePreviewCleanup === cleanup) largePreviewCleanup = null;
+    removeLargePreviewClass(host, "nr-pmd-large-panel-host");
+    removeLargePreviewClass(container, "nr-pmd-large-panel-body");
+    resetHostWidth();
+    container.replaceChildren();
+  }
+
+  largePreviewRefresh = draw;
+  largePreviewCleanup = cleanup;
+  try {
+    draw();
+  } catch (error) {
+    cleanup();
     throw error;
   }
-
-  var closed = false;
-  function close() {
-    if (closed) return;
-    closed = true;
-    document.removeEventListener("keydown", onKeyDown, true);
-    urls.forEach(function(url) { URL.revokeObjectURL(url); });
-    overlay.remove();
-    if (largePreviewCleanup === close) largePreviewCleanup = null;
-    if (previousFocus && typeof previousFocus.focus === "function") previousFocus.focus();
-  }
-  function onKeyDown(event) {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      close();
-    } else if (event.key === "Tab") {
-      // Circuler entre le bouton Fermer et la zone de défilement sans quitter la boîte de dialogue.
-      if (event.shiftKey && document.activeElement === closeButton) {
-        event.preventDefault();
-        pages.focus();
-      } else if (!event.shiftKey && document.activeElement === pages) {
-        event.preventDefault();
-        closeButton.focus();
-      }
-    }
-  }
-
-  document.body.append(overlay);
-  closeButton.addEventListener("click", close);
-  document.addEventListener("keydown", onKeyDown, true);
-  largePreviewCleanup = close;
-  closeButton.focus();
-  return close;
+  return cleanup;
 }
 
 function staticPanelHtml() {
@@ -2079,9 +2212,9 @@ function makeDetailedPanel(container) {
     var file = await validate();
     if (!file || !file.info.valid) return null;
     var title = state.path || elements.path.value || file.info.title || "Document PMD";
-    var close = openLargePmdPreview(file, title);
-    say("Grand aperçu SVG ouvert : " + file.info.pages + " page(s). Utilisez Fermer ou Échap pour revenir au panneau.", "ok");
-    return close;
+    var opened = await openLargePmdPreview(file, title);
+    say("Grand aperçu SVG ouvert dans le volet adjacent : " + file.info.pages + " page(s). Le Panneau détaillé reste ouvert.", "ok");
+    return opened;
   }
 
   async function rewriteWith(method) {
@@ -2372,7 +2505,10 @@ function panelTitle() {
 
 function registerSidebarPanel() {
   if (!api) return;
+  var detailed = config && config.panelMode === "detailed";
+  if (!detailed) resetLargePmdPreview();
   api.ui.removeSidebarPanel("pmd-panel");
+  api.ui.removeSidebarPanel(LARGE_PREVIEW_PANEL_ID);
   // PluginMount ne recharge que si la fonction render change. Une closure
   // nouvelle force donc Noteriv à remplacer le panneau déjà ouvert.
   api.ui.addSidebarPanel({
@@ -2381,6 +2517,14 @@ function registerSidebarPanel() {
     icon: PMD_ICON,
     render: function(container) { return renderPanel(container); }
   });
+  if (detailed) {
+    api.ui.addSidebarPanel({
+      id: LARGE_PREVIEW_PANEL_ID,
+      title: LARGE_PREVIEW_PANEL_TITLE,
+      icon: LARGE_PREVIEW_ICON,
+      render: function(container) { return renderLargePmdPreview(container); }
+    });
+  }
 }
 
 function renderPanel(container) {
@@ -2507,7 +2651,7 @@ module.exports = {
 
   onUnload: function() {
     clearTimeout(changeTimer);
-    closeLargePmdPreview();
+    resetLargePmdPreview();
     if (panelCleanup) panelCleanup();
     panelCleanup = null;
     activePanel = null;
@@ -2523,7 +2667,10 @@ module.exports = {
         api.markdown.unregisterCodeBlockProcessor("pmd");
       }
       if (api.ui) {
-        if (typeof api.ui.removeSidebarPanel === "function") api.ui.removeSidebarPanel("pmd-panel");
+        if (typeof api.ui.removeSidebarPanel === "function") {
+          api.ui.removeSidebarPanel("pmd-panel");
+          api.ui.removeSidebarPanel(LARGE_PREVIEW_PANEL_ID);
+        }
         if (typeof api.ui.removeSettingsTab === "function") api.ui.removeSettingsTab("pmd-settings");
         if (typeof api.ui.removeCommand === "function") {
           api.ui.removeCommand("convert-current");
@@ -2580,6 +2727,8 @@ module.exports = {
     largePreviewStyles: largePreviewStyles,
     openLargePmdPreview: openLargePmdPreview,
     closeLargePmdPreview: closeLargePmdPreview,
+    resetLargePmdPreview: resetLargePmdPreview,
+    renderLargePmdPreview: renderLargePmdPreview,
     staticCompactPanelHtml: staticCompactPanelHtml,
     staticSettingsHtml: staticSettingsHtml,
     renderSettings: renderSettings,
