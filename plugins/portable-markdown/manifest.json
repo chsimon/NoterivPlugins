@@ -1,10 +1,11 @@
 {
   "id": "portable-markdown",
   "name": "Portable Markdown",
-  "version": "0.5.0",
-  "description": "Render ```pmd code blocks as SVG pages, edit PMD in detailed or compact sidebar panels, apply vault CSS styles, and export PDF to a chosen location. Compact mode uses only the current note and temporary PMD. Requires Noteriv desktop v4.10.0+.",
+  "version": "0.5.1",
+  "description": "Render ```pmd code blocks as SVG pages, edit PMD in detailed or compact sidebar panels, apply vault CSS styles, and export PDF to a chosen location. Compact mode uses the current or active split note and temporary PMD. Requires Noteriv desktop v4.10.0+.",
   "author": "Christian Simon",
   "main": "main.js",
   "minAppVersion": "4.10.0",
   "codeBlockLanguages": ["pmd"]
 }
+

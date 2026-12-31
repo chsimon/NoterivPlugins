@@ -768,8 +768,9 @@ test("le panneau épuré est le défaut et se limite aux trois contrôles demand
   assert.equal(harness.roles["compact-style"].children.length, 1);
 });
 
-test("les réglages persistent le mode et le style par défaut puis changent le panneau", async () => {
+test("les réglages persistent le mode et le style par défaut puis rechargent le panneau ouvert", async () => {
   env.files.set("Styles/default.css", "body { font-size: 11pt; }\n");
+  const previousRender = env.panels.get("pmd-panel").render;
   const harness = createSettingsHarness();
   const cleanup = plugin._test.renderSettings(harness.container);
   await settlePanel();
@@ -782,7 +783,14 @@ test("les réglages persistent le mode et le style par défaut puis changent le 
   assert.equal(saved.panelMode, "compact");
   assert.equal(saved.defaultStyle, "Styles/default.css");
   assert.equal(env.panels.get("pmd-panel").title, "Panneau épuré");
+  assert.notEqual(env.panels.get("pmd-panel").render, previousRender, "PluginMount doit recevoir une nouvelle fonction render");
   assert.match(harness.roles.status.textContent, /Panneau épuré/);
+
+  const compact = createCompactPanelHarness();
+  const cleanupPanel = env.panels.get("pmd-panel").render(compact.container);
+  await settlePanel();
+  assert.equal(compact.roles["compact-style"].value, "Styles/default.css");
+  cleanupPanel();
   cleanup();
 });
 
@@ -816,6 +824,9 @@ test("l’extraction reconnaît plusieurs blocs pmd et préserve les fences imbr
   assert.equal(blocks[0].source, "premier\n");
   assert.match(blocks[1].source, /```html\n<b>exemple<\/b>\n```/);
   assert.equal(blocks[1].index, 1);
+  const withArguments = plugin._test.extractPmdCodeBlocks("```pmd titre=\"Demo\"\ncontenu\n```\n");
+  assert.equal(withArguments.length, 1, "Noteriv accepte des arguments après le langage de la fence");
+  assert.equal(withArguments[0].source, "contenu\n");
 });
 
 test("deux blocs pmd identiques conservent des index actifs distincts", async () => {
@@ -877,6 +888,32 @@ test("Rafraîchir ne modifie que les aperçus de la note courante", async () => 
   assert.equal(plugin._test.pmdBlockCount(), 2);
   cleanupA();
   cleanupB();
+});
+
+test("Rafraîchir retrouve le bloc Split même si ctx.sourcePath est nul et la note principale sans PMD", async () => {
+  createCompactPanelHarness();
+  const processor = env.codeBlockProcessors.get("pmd");
+  const source = fs.readFileSync(path.join(__dirname, "minimal.pmd"), "utf8");
+  env.api.app.currentFile = "Notes/Principale.md";
+  env.setEditorContent("Note principale sans bloc PMD\n");
+  env.files.set("Notes/Principale.md", "Note principale sans bloc PMD\n");
+  env.files.set("Notes/Split.md", "```pmd\n" + source + "```\n");
+
+  const element = new FakeElement();
+  const owner = new FakeElement();
+  owner.getAttribute = (name) => name === "data-note-path" ? "Notes/Split.md" : null;
+  element.isConnected = false;
+  element.closest = () => element.isConnected ? owner : null;
+  const cleanup = processor(source, element, { sourcePath: null, language: "pmd" });
+  element.isConnected = true;
+
+  const context = await plugin._test.refreshCurrentNotePmdBlocks("");
+  assert.equal(context.path, "Notes/Split.md");
+  assert.equal(context.blocks.length, 1);
+  assert.equal(context.activeIndex, 0);
+  assert.equal(context.records.length, 1);
+  assert.equal(context.records[0].sourcePath, "Notes/Split.md");
+  cleanup();
 });
 
 test("un bloc pmd invalide affiche son erreur sans écrire de PMD et son cleanup est complet", async () => {
@@ -1031,3 +1068,4 @@ test("le vrai moteur détecte une mise en page obsolète après un changement de
   assert.equal(fixed.info.valid, true, JSON.stringify(fixed.info.problems));
   assert.equal(fixed.info.stale, false);
 });
+

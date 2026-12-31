@@ -1041,7 +1041,9 @@ function extractPmdCodeBlocks(text) {
   for (var index = 0; index < lines.length; index += 1) {
     var line = lines[index];
     if (!open) {
-      var match = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*pmd[ \t]*$/i);
+      // Noteriv utilise le premier mot de la ligne de fence comme langage :
+      // ```pmd titre="Demo" doit donc être reconnu comme un bloc PMD.
+      var match = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*pmd(?:[ \t]+.*)?$/i);
       if (match) {
         open = {
           character: match[1].charAt(0),
@@ -1079,26 +1081,89 @@ function extractPmdCodeBlocks(text) {
   return blocks;
 }
 
+function renderedPmdRecordConnected(record) {
+  // Les faux éléments des tests n'ont pas isConnected ; les vrais éléments
+  // détachés ne doivent jamais ramener une ancienne note dans le panneau.
+  return Boolean(record) && (!record.element || record.element.isConnected !== false);
+}
+
+function domPmdBlockSourcePath(element) {
+  // Dans la vue Live de Noteriv, ctx.sourcePath peut être null. L'éditeur
+  // porte en revanche data-note-path, y compris dans le second panneau Split.
+  if (!element || typeof element.closest !== "function") return null;
+  var owner = element.closest("[data-note-path]");
+  if (!owner) return null;
+  var value = typeof owner.getAttribute === "function"
+    ? owner.getAttribute("data-note-path")
+    : owner.dataset ? owner.dataset.notePath : null;
+  return vaultRelativePath(value);
+}
+
+function syncPmdBlockSourcePaths() {
+  pmdBlockRecords.slice().forEach(function(record) {
+    if (!renderedPmdRecordConnected(record)) return;
+    var path = domPmdBlockSourcePath(record.element);
+    if (path) record.sourcePath = path;
+  });
+}
+
 async function currentPmdContext() {
+  syncPmdBlockSourcePaths();
   var path = liveCurrentNotePath();
   if (!path) throw new Error("Ouvrez une note dans Noteriv avant d'utiliser le panneau épuré.");
   var content = api.editor && typeof api.editor.getContent === "function" ? api.editor.getContent() : null;
   if (content == null) content = await api.vault.read(path);
-  if (content == null) throw new Error("Note courante introuvable : " + path);
-  var direct = content.startsWith("%PMD-");
+  var direct = typeof content === "string" && content.startsWith("%PMD-");
   var blocks = direct ? [{
     source: content,
     startLine: 1,
     endLine: content.split("\n").length,
     index: 0
   }] : extractPmdCodeBlocks(content);
+  var records = pmdBlockRecords.filter(function(record) { return record.sourcePath === path; });
+
+  if (!blocks.length && renderedPmdRecordConnected(activePmdBlock) && activePmdBlock.sourcePath && activePmdBlock.sourcePath !== path) {
+    // api.editor n'expose que la note principale. Si un bloc PMD reste affiché
+    // dans l'autre panneau Split, ses enregistrements sont la source à jour.
+    path = activePmdBlock.sourcePath;
+    records = pmdBlockRecords.filter(function(record) {
+      return record.sourcePath === path && renderedPmdRecordConnected(record);
+    }).sort(function(a, b) { return a.blockIndex - b.blockIndex || a.id - b.id; });
+    blocks = records.map(function(record, index) {
+      record.blockIndex = index;
+      return {
+        source: record.source,
+        startLine: 1,
+        endLine: String(record.source || "").split("\n").length,
+        index: index
+      };
+    });
+    content = blocks.map(function(block) {
+      return "```pmd\n" + block.source + (/\n$/.test(block.source) ? "" : "\n") + "```\n";
+    }).join("");
+    direct = false;
+  }
+
   if (!blocks.length) {
+    if (content == null) throw new Error("Note courante introuvable : " + path);
     throw new Error("La note courante ne contient aucun bloc ```pmd ni document PMD.");
   }
-  var records = pmdBlockRecords.filter(function(record) { return record.sourcePath === path; });
   var activeIndex = 0;
-  if (activePmdBlock && activePmdBlock.sourcePath === path && activePmdBlock.blockIndex >= 0 && activePmdBlock.blockIndex < blocks.length) {
-    activeIndex = activePmdBlock.blockIndex;
+  if (activePmdBlock && activePmdBlock.sourcePath === path) {
+    var preferred = activePmdBlock.blockIndex;
+    var matched = -1;
+    if (preferred >= 0 && preferred < blocks.length && comparablePmdSource(blocks[preferred].source) === comparablePmdSource(activePmdBlock.source)) {
+      matched = preferred;
+    } else {
+      for (var index = 0; index < blocks.length; index += 1) {
+        if (comparablePmdSource(blocks[index].source) === comparablePmdSource(activePmdBlock.source)) {
+          matched = index;
+          break;
+        }
+      }
+    }
+    if (matched < 0 && preferred >= 0 && preferred < blocks.length) matched = preferred;
+    if (matched >= 0) activeIndex = matched;
   }
   return {
     path: path,
@@ -1297,7 +1362,9 @@ function renderPmdCodeBlock(source, el, ctx) {
   pages.className = "pages";
   root.append(style, status, pages);
   el.append(root);
-  var sourcePath = ctx && ctx.sourcePath ? vaultRelativePath(ctx.sourcePath) : liveCurrentNotePath();
+  var sourcePath = ctx && ctx.sourcePath
+    ? vaultRelativePath(ctx.sourcePath)
+    : domPmdBlockSourcePath(el) || liveCurrentNotePath();
   var record = {
     id: ++pmdBlockSequence,
     element: el,
@@ -1314,7 +1381,11 @@ function renderPmdCodeBlock(source, el, ctx) {
     token: 0,
     listener: null
   };
-  record.listener = function() { activePmdBlock = record; };
+  record.listener = function() {
+    var path = domPmdBlockSourcePath(el);
+    if (path) record.sourcePath = path;
+    activePmdBlock = record;
+  };
   if (typeof el.addEventListener === "function") el.addEventListener("click", record.listener);
   pmdBlockRecords.push(record);
   activePmdBlock = record;
@@ -2176,20 +2247,33 @@ function panelTitle() {
 
 function registerSidebarPanel() {
   if (!api) return;
-  if (panelCleanup) {
-    var cleanup = panelCleanup;
-    panelCleanup = null;
-    cleanup();
-  }
   api.ui.removeSidebarPanel("pmd-panel");
-  api.ui.addSidebarPanel({ id: "pmd-panel", title: panelTitle(), icon: PMD_ICON, render: renderPanel });
+  // PluginMount ne recharge que si la fonction render change. Une closure
+  // nouvelle force donc Noteriv à remplacer le panneau déjà ouvert.
+  api.ui.addSidebarPanel({
+    id: "pmd-panel",
+    title: panelTitle(),
+    icon: PMD_ICON,
+    render: function(container) { return renderPanel(container); }
+  });
 }
 
 function renderPanel(container) {
-  if (panelCleanup) panelCleanup();
+  if (panelCleanup) {
+    var previousCleanup = panelCleanup;
+    panelCleanup = null;
+    previousCleanup();
+  }
   var controller = config && config.panelMode === "detailed" ? makeDetailedPanel(container) : makeCompactPanel(container);
-  panelCleanup = controller.cleanup;
-  return controller.cleanup;
+  var cleaned = false;
+  var cleanup = function() {
+    if (cleaned) return;
+    cleaned = true;
+    if (panelCleanup === cleanup) panelCleanup = null;
+    controller.cleanup();
+  };
+  panelCleanup = cleanup;
+  return cleanup;
 }
 
 function staticSettingsHtml() {
@@ -2390,3 +2474,4 @@ module.exports = {
     hasEmbeddedWasm: function() { return Boolean(EMBEDDED_PMD_WASM_BASE64); }
   }
 };
+

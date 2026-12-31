@@ -29,7 +29,7 @@ Edit **Portable Markdown (PMD)** files in Noteriv, render ` ```pmd ` fenced code
 
 - Noteriv desktop v4.10.0 or newer.
 - A `main.js` built with the official engine and fonts is recommended. Importing only `pmd.wasm` enables validation but does not provide the official fonts and default layout.
-- The compact panel, vault CSS selector, and native PDF save dialog are desktop features. Mobile has a reduced plugin sandbox and is not the target of version 0.5.0.
+- The compact panel, vault CSS selector, and native PDF save dialog are desktop features. Mobile has a reduced plugin sandbox and is not the target of version 0.5.1.
 
 ## Installation
 
@@ -51,7 +51,7 @@ Noteriv downloads only `manifest.json` and `main.js` for community plugins. The 
 - **Style CSS par défaut**: a `.css` file from the vault, or **Style propre à chaque document PMD** when the field is empty.
 - The existing default language and offline engine controls.
 
-Saving a changed panel mode or default style replaces the sidebar registration immediately. Existing code-block previews can then be updated with **Rafraîchir**.
+Saving a changed panel mode or default style replaces the sidebar registration and immediately remounts an open panel with the new settings. Existing code-block previews can then be updated with **Rafraîchir**.
 
 ### Preview PMD inside a note
 
@@ -70,6 +70,8 @@ Saving a changed panel mode or default style replaces the sidebar registration i
    ```
    ````
 
+   Additional fence information after `pmd`, such as `` ```pmd titre="Demo" ``, is accepted just as it is by Noteriv's code-block registry.
+
 2. In live preview, reading mode, or split view, the block renders as official SVG pages with a status line for the title, page count, and applied style.
 3. Edit the source beside the rendered pages in split view. Noteriv can call the processor again when the block changes or re-enters the viewport.
 4. Invalid blocks show their structural or engine problems inline.
@@ -78,12 +80,12 @@ The processor affects editor rendering only. Noteriv's separate export and publi
 
 ### Use the compact panel
 
-The compact panel reads only the note returned by `api.app.currentFile` at action time. It never falls back to a previously open note.
+The compact panel reads the note returned by `api.app.currentFile` at action time. If that main note has no PMD but a clicked or rendered PMD block remains visible in split view, it uses that block's note, identified by Noteriv's `data-note-path`. Detached blocks never make it fall back to a previously open note.
 
-- The active PMD is the current `.pmd` document itself, or a ` ```pmd ` block in the current Markdown note.
+- The active PMD is the current `.pmd` document itself, or a ` ```pmd ` block in the current or active split Markdown note.
 - With several blocks, the active block is the last one clicked or rendered; otherwise the first block is used.
 - The CSS selector lists vault `.css` files recursively. The initial value is the default style from Settings.
-- **Rafraîchir** re-reads the current note and updates only its already rendered code-block previews with the selected CSS.
+- **Rafraîchir** re-reads the current note, or uses the latest rendered sources in the active split note, and updates only that note's rendered code-block previews with the selected CSS.
 - **Sauvegarder** prepares a fresh temporary PMD from the active block and the selected CSS, then exports its PDF.
 
 The selected CSS replaces `%PMD:style` at render or export time only. If the official engine reports a stale layout, the layout is recalculated in memory. The note, its code blocks, and any `.pmd` files are not modified. No temporary `.pmd` file is written to the vault.
@@ -149,7 +151,7 @@ node --check main.js
 node --test tests/test.js
 ```
 
-The suite contains 45 tests. Without `pmd.wasm` and all five fonts, the three real-engine tests are explicitly skipped. A full build should run all 45 tests, including official engine validation, SVG generation, stale-layout detection, default-style code-block rendering, and confirmation that the note remains unchanged.
+The suite contains 46 tests. Without `pmd.wasm` and all five fonts, the three real-engine tests are explicitly skipped. A full build should run all 46 tests, including official engine validation, SVG generation, stale-layout detection, default-style code-block rendering, panel remounting, split-view refresh, and confirmation that the note remains unchanged.
 
 To compile the official engine and fonts, run `./build-pmd-wasm.sh` with Git, Node.js, rustup, and network access available. See `build-pmd-wasm.sh` for the pinned official build steps. Run `node build.js` again after changing `src/main.template.js` and before publishing `main.js`.
 
@@ -164,3 +166,4 @@ See `THIRD_PARTY_NOTICES.md` for details. The complete MIT texts for `pmd-web` a
 - [Reference implementation](https://github.com/portable-markdown/pmd-rs)
 - [Web viewer](https://github.com/portable-markdown/pmd-web)
 - [Noteriv](https://github.com/thejacedev/Noteriv)
+
