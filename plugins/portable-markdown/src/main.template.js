@@ -34,7 +34,7 @@ var pmdBlockSequence = 0;
 var CONFIG_PATH = ".noteriv/plugins/portable-markdown/config.json";
 var WASM_CACHE_PATH = ".noteriv/plugins/portable-markdown/pmd-wasm.base64";
 var LARGE_PREVIEW_PANEL_ID = "pmd-large-preview";
-var LARGE_PREVIEW_PANEL_TITLE = "Grand aperçu PMD";
+var LARGE_PREVIEW_PANEL_TITLE = "Aperçu PMD";
 var BUILT_IN_STYLE_LABEL = "Tiemessen monochrome (intégré)";
 var LARGE_PREVIEW_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16M7 8h2M15 8h4"/></svg>';
 var PMD_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.4 2h13.5v14.4H5.4Z" stroke-width="2.93"/><path d="M8.7 9.8V5l2 2.4L12.7 5v4.8"/><path d="M3.6 12.9c-1 0-1.8.8-1.8 1.8v5.8c0 1 .8 1.8 1.8 1.8h16.9c1 0 1.8-.8 1.8-1.8v-5.8c0-1-.8-1.8-1.8-1.8" stroke-width="2.87"/></svg>';
@@ -1098,7 +1098,7 @@ function actionError(action, error) {
     save: "Enregistrement impossible",
     "save-pdf": "Export PDF impossible",
     preview: "Aperçu impossible",
-    "large-preview": "Grand aperçu impossible",
+    "large-preview": "Aperçu PMD impossible",
     record: "Enregistrement de la mise en page impossible",
     recalculate: "Recalcul impossible",
     pdf: "Export PDF impossible",
@@ -1790,12 +1790,12 @@ async function setLargePreviewPanelOpen(open) {
     if (!open) return false;
     await new Promise(function(resolve) { setTimeout(resolve, 50); });
   }
-  throw new Error("Le volet Grand aperçu PMD est introuvable dans le ruban Noteriv.");
+  throw new Error("Le volet Aperçu PMD est introuvable dans le ruban Noteriv.");
 }
 
 async function openLargePmdPreview(file, documentTitle) {
   if (!file || !file.info || !file.info.valid) throw new Error("Le document PMD ne produit pas un aperçu valide.");
-  if (typeof document === "undefined") throw new Error("Le grand aperçu nécessite l'interface desktop de Noteriv.");
+  if (typeof document === "undefined") throw new Error("L'aperçu PMD nécessite l'interface desktop de Noteriv.");
   largePreviewFile = file;
   largePreviewTitle = documentTitle || file.info.title || "Document PMD";
   if (largePreviewRefresh) largePreviewRefresh();
@@ -1842,7 +1842,7 @@ function renderLargePmdPreview(container) {
   resizer.className = "nr-pmd-large-resizer";
   resizer.setAttribute("role", "separator");
   resizer.setAttribute("aria-orientation", "vertical");
-  resizer.setAttribute("aria-label", "Redimensionner le grand aperçu");
+  resizer.setAttribute("aria-label", "Redimensionner le volet Aperçu PMD");
   resizer.setAttribute("tabindex", "0");
   resizer.title = "Glisser pour redimensionner ; double-clic pour réinitialiser";
   root.append(style, title, pages, resizer);
@@ -1870,7 +1870,7 @@ function renderLargePmdPreview(container) {
     if (!valid) {
       var empty = document.createElement("div");
       empty.className = "nr-pmd-large-empty";
-      empty.textContent = "Ouvrez une note avec le Panneau épuré ou utilisez Grand aperçu dans le Panneau détaillé. Ce volet reste adjacent au panneau principal.";
+      empty.textContent = "Ouvrez une note avec le Panneau épuré ou utilisez Aperçu PMD dans le Panneau détaillé. Ce volet reste adjacent au panneau principal.";
       pages.append(empty);
       return;
     }
@@ -2020,7 +2020,7 @@ function staticPanelHtml() {
     '<details class="nr-pmd-section">',
     '<summary>Aperçu et export</summary>',
     '<div class="section-body">',
-    '<div class="row"><button type="button" class="st-test-btn" data-action="preview">Aperçu latéral</button><button type="button" class="st-test-btn" data-action="large-preview">Grand aperçu</button></div>',
+    '<div class="row"><button type="button" class="st-test-btn" data-action="preview">Vignette d\'aperçu</button><button type="button" class="st-test-btn" data-action="large-preview">Aperçu PMD</button></div>',
     '<div class="row"><button type="button" class="st-test-btn" data-action="pdf">Exporter PDF</button><button type="button" class="st-test-btn" data-action="extract">Extraire en .md</button></div>',
     '</div>',
     '</details>',
@@ -2376,7 +2376,7 @@ function makeDetailedPanel(container) {
     if (!file || !file.info.valid) return null;
     var title = state.path || elements.path.value || file.info.title || "Document PMD";
     var opened = await openLargePmdPreview(file, title);
-    say("Grand aperçu SVG ouvert dans le volet adjacent : " + file.info.pages + " page(s). Le Panneau détaillé reste ouvert.", "ok");
+    say("Aperçu PMD ouvert dans le volet adjacent : " + file.info.pages + " page(s). Le Panneau détaillé reste ouvert.", "ok");
     return opened;
   }
 
@@ -2546,8 +2546,8 @@ function staticCompactPanelHtml() {
   return [
     '<div class="nr-pmd nr-pmd-compact">',
     '<style>', pluginStyles(), '</style>',
-    '<div class="help">La note courante est convertie automatiquement en PMD temporaire, puis ouverte dans le Grand aperçu. Le style choisi dans les réglages est prioritaire ; sinon, le style du document est conservé et ' + BUILT_IN_STYLE_LABEL + ' sert de repli. Les polices Tiemessen référencées sont ajoutées si elles manquent. Aucun fichier intermédiaire n’est créé.</div>',
-    '<div class="row"><button type="button" class="st-test-btn" data-action="refresh">Rafraîchir</button></div>',
+    '<div class="help">Conversion automatique de la note courante</div>',
+    '<div class="row"><button type="button" class="st-test-btn" data-action="refresh">Rafraîchir</button><button type="button" class="st-test-btn" data-action="pdf">Export PDF</button></div>',
     '<div data-role="status" class="status" role="status">Ouverture de la note courante…</div>',
     '</div>'
   ].join("");
@@ -2575,13 +2575,17 @@ function makeCompactPanel(container, dependencies) {
   var elements = {
     status: root.querySelector('[data-role="status"]')
   };
-  var state = { busy: false, token: 0, source: "", path: "" };
+  var state = { busy: false, token: 0, source: "", path: "", file: null };
   var prepareCurrent = dependencies && typeof dependencies.prepareCurrentNotePmd === "function"
     ? dependencies.prepareCurrentNotePmd
     : prepareCurrentNotePmd;
   var openPreview = dependencies && typeof dependencies.openLargePmdPreview === "function"
     ? dependencies.openLargePmdPreview
     : openLargePmdPreview;
+  var savePdf = dependencies && typeof dependencies.savePdfToChosenPath === "function"
+    ? dependencies.savePdfToChosenPath
+    : savePdfToChosenPath;
+  var pdfBridge = dependencies && dependencies.pdfBridge ? dependencies.pdfBridge : null;
 
   function say(message, kind) {
     elements.status.textContent = message;
@@ -2596,6 +2600,7 @@ function makeCompactPanel(container, dependencies) {
   async function refresh() {
     if (state.busy) return null;
     var token = ++state.token;
+    state.file = null;
     setBusy(true);
     say("Conversion temporaire de la note courante…");
     try {
@@ -2605,8 +2610,9 @@ function makeCompactPanel(container, dependencies) {
       state.path = prepared.path || "";
       await openPreview(prepared.file, prepared.path || prepared.file.info.title || "Document PMD");
       if (token !== state.token) return null;
+      state.file = prepared.file || null;
       var subject = prepared.converted === false ? "Document PMD courant" : "Note courante convertie";
-      say(subject + " : " + prepared.file.info.pages + " page(s) dans le Grand aperçu. " + (prepared.styleLabel || prepared.stylePath || "Style du document") + ". Aucun fichier intermédiaire créé.", "ok");
+      say(subject + " : " + prepared.file.info.pages + " page(s) dans l’Aperçu PMD. " + (prepared.styleLabel || prepared.stylePath || "Style du document") + ". Aucun fichier intermédiaire créé.", "ok");
       return prepared;
     } catch (error) {
       if (token === state.token) say(actionError("refresh", error), "error");
@@ -2616,18 +2622,41 @@ function makeCompactPanel(container, dependencies) {
     }
   }
 
+  async function exportPdf() {
+    if (state.busy) return;
+    setBusy(true);
+    try {
+      if (!state.file || !state.file.info || !state.file.info.valid) {
+        say(actionError("pdf", new Error("Aucun aperçu valide. Rafraîchissez la note avant l’export.")), "error");
+        return;
+      }
+      var result = await savePdf(state.file, state.path, pdfBridge);
+      if (result && result.canceled) say("Export PDF annulé.");
+      else say(result && result.download ? "Export PDF demandé." : "PDF enregistré : " + (result && result.path ? result.path : defaultPdfPath(state.path)), "ok");
+    } catch (error) {
+      say(actionError("pdf", error), "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   root.querySelectorAll("[data-action]").forEach(function(button) {
-    button.addEventListener("click", refresh);
+    button.addEventListener("click", function() {
+      if (button.dataset.action === "refresh") return refresh();
+      if (button.dataset.action === "pdf") return exportPdf();
+    });
   });
 
   var controller = {
     mode: "compact",
     refresh: refresh,
+    exportPdf: exportPdf,
     getSource: function() { return state.source; },
     getDirty: function() { return false; },
     cleanup: function() {
       state.token += 1;
       state.busy = false;
+      state.file = null;
       resetLargePmdPreview();
       container.innerHTML = "";
       if (activePanel === controller) activePanel = null;
@@ -2635,13 +2664,13 @@ function makeCompactPanel(container, dependencies) {
   };
   activePanel = controller;
   // L'ouverture du panneau épuré suffit : aucune action intermédiaire n'est
-  // demandée à l'utilisateur avant l'affichage du Grand aperçu.
+  // demandée à l'utilisateur avant l'affichage de l’Aperçu PMD.
   refresh();
   return controller;
 }
 
 function panelTitle() {
-  return config && config.panelMode === "detailed" ? "Panneau détaillé" : "Panneau épuré";
+  return config && config.panelMode === "detailed" ? "Panneau détaillé" : "PORTABLE MARKDOWN";
 }
 
 function registerSidebarPanel() {
@@ -2650,10 +2679,10 @@ function registerSidebarPanel() {
   api.ui.removeSidebarPanel("pmd-panel");
   api.ui.removeSidebarPanel(LARGE_PREVIEW_PANEL_ID);
   // Noteriv conserve l'ordre d'insertion de sa Map et affiche les panneaux
-  // ouverts dans cet ordre, après les volets centraux. Enregistrer d'abord le
-  // Grand aperçu le place donc entre ces volets et le panneau de réglages,
+  // ouverts dans cet ordre, après les volets centraux. Enregistrer d'abord
+  // l’Aperçu PMD le place donc entre ces volets et le panneau de réglages,
   // même si le panneau épuré est ouvert avant de déclencher l'aperçu.
-  // Le Grand aperçu est disponible dans les deux modes : le panneau détaillé
+  // L’Aperçu PMD est disponible dans les deux modes : le panneau détaillé
   // l'ouvre par son bouton, le panneau épuré l'ouvre automatiquement.
   api.ui.addSidebarPanel({
     id: LARGE_PREVIEW_PANEL_ID,
