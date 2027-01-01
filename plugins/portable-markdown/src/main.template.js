@@ -35,6 +35,7 @@ var CONFIG_PATH = ".noteriv/plugins/portable-markdown/config.json";
 var WASM_CACHE_PATH = ".noteriv/plugins/portable-markdown/pmd-wasm.base64";
 var LARGE_PREVIEW_PANEL_ID = "pmd-large-preview";
 var LARGE_PREVIEW_PANEL_TITLE = "Grand aperçu PMD";
+var BUILT_IN_STYLE_LABEL = "Tiemessen monochrome (intégré)";
 var LARGE_PREVIEW_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16M7 8h2M15 8h4"/></svg>';
 var PMD_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.4 2h13.5v14.4H5.4Z" stroke-width="2.93"/><path d="M8.7 9.8V5l2 2.4L12.7 5v4.8"/><path d="M3.6 12.9c-1 0-1.8.8-1.8 1.8v5.8c0 1 .8 1.8 1.8 1.8h16.9c1 0 1.8-.8 1.8-1.8v-5.8c0-1-.8-1.8-1.8-1.8" stroke-width="2.87"/></svg>';
 var SECTION_NAMES = ["meta", "body", "style", "asset", "layout", "form", "comments", "signature", "end"];
@@ -735,7 +736,7 @@ async function markdownToPmd(markdown, currentFile) {
   body = escapePmdLines(body).replace(/^\n+/, "").replace(/\n+$/, "");
   warnings = warnings.concat(engineCompatibilityWarnings(body));
 
-  if (!hasDefaultLayout()) warnings.push("Style et polices officielles absents : le conteneur est valide, mais la pagination nécessitera d'ajouter une mise en page avec les polices incorporées.");
+  if (!hasDefaultLayout()) warnings.push("Style Tiemessen et polices intégrées absents : le conteneur est valide, mais la pagination nécessitera d'ajouter une mise en page avec les polices incorporées.");
   var source = assemblePmd(meta, body, assets);
   var validation = parsePmd(source);
   return { source: source, warnings: warnings, validation: validation };
@@ -814,6 +815,85 @@ function replacePmdStyle(source, css) {
 
   var revised = lines.join("\n");
   return revised.endsWith("\n") ? revised : revised + "\n";
+}
+
+function styleAssetReferences(css) {
+  var references = [];
+  var assetPattern = /url\(\s*(['"]?)asset:([a-z0-9][a-z0-9._-]*)\1\s*\)/gi;
+  var match;
+  while ((match = assetPattern.exec(css || "")) !== null) {
+    if (!references.includes(match[2])) references.push(match[2]);
+  }
+  return references;
+}
+
+function injectPmdFontAssets(source, fonts, replaceExisting) {
+  var normalized = source.replace(/\r\n?/g, "\n");
+  if (!normalized.endsWith("\n")) normalized += "\n";
+  var parsed = parsePmd(normalized);
+  if (!parsed.valid) throw new Error("Structure PMD invalide :\n" + formatProblems(parsed.problems));
+  var targets = (fonts || []).filter(function(font) {
+    var present = parsed.assets.some(function(asset) { return asset.id === font.id; });
+    return replaceExisting || !present;
+  });
+  if (!targets.length) return normalized;
+
+  var lines = normalized.split("\n");
+  var removedIds = replaceExisting ? targets.map(function(font) { return font.id; }) : [];
+  var removedLines = new Set();
+  parsed.sections.forEach(function(section, index) {
+    if (section.name !== "asset") return;
+    var id = (section.args.match(/^(\S+)/) || [])[1];
+    if (!removedIds.includes(id)) return;
+    var next = parsed.sections[index + 1];
+    var end = next ? next.line : lines.length - 1;
+    for (var line = section.line; line < end; line += 1) removedLines.add(line);
+  });
+
+  // Les assets restent avant layout/form/comments/signature/end. Les autres
+  // assets et toutes les sections non concernées sont conservés tels quels.
+  var following = parsed.sections.find(function(section) {
+    return SECTION_RANK[section.name] > SECTION_RANK.asset;
+  });
+  var insertAt = following ? following.line : lines.length - 1;
+  var removedBefore = 0;
+  removedLines.forEach(function(line) { if (line < insertAt) removedBefore += 1; });
+  var output = lines.filter(function(_, index) { return !removedLines.has(index); });
+  var fontLines = [];
+  targets.forEach(function(font) {
+    fontLines.push("%PMD:asset " + font.id + " " + font.mediaType + " base64");
+    fontLines.push(wrappedBase64(font.base64));
+  });
+  output.splice(insertAt - removedBefore, 0, ...fontLines);
+  var result = output.join("\n");
+  return result.endsWith("\n") ? result : result + "\n";
+}
+
+function applyDefaultPmdLayout(source) {
+  if (!hasDefaultLayout()) return source;
+  var revised = replacePmdStyle(source, DEFAULT_PMD_STYLE);
+  return injectPmdFontAssets(revised, DEFAULT_PMD_FONTS, true);
+}
+
+function ensureReferencedDefaultPmdFonts(source) {
+  if (!hasDefaultLayout()) return source;
+  var parsed = parsePmd(source);
+  if (!parsed.valid) throw new Error("Structure PMD invalide :\n" + formatProblems(parsed.problems));
+  var style = parsed.sections.find(function(section) { return section.name === "style"; });
+  if (!style) return source;
+  var references = styleAssetReferences(style.content);
+  var fonts = DEFAULT_PMD_FONTS.filter(function(font) { return references.includes(font.id); });
+  return injectPmdFontAssets(source, fonts, false);
+}
+
+function missingStyleAssetReferences(source) {
+  var parsed = parsePmd(source);
+  if (!parsed.valid) throw new Error("Structure PMD invalide :\n" + formatProblems(parsed.problems));
+  var style = parsed.sections.find(function(section) { return section.name === "style"; });
+  if (!style) return [];
+  return styleAssetReferences(style.content).filter(function(id) {
+    return !parsed.assets.some(function(asset) { return asset.id === id; });
+  });
 }
 
 async function readStyleFile(file) {
@@ -1192,15 +1272,53 @@ async function currentPmdContext() {
   };
 }
 
-async function prepareTemporaryPmd(source, stylePath) {
+async function prepareTemporaryPmd(source, stylePath, dependencies) {
   var original = parsePmd(source);
   if (!original.valid) throw new Error("Structure PMD invalide :\n" + formatProblems(original.problems));
-  var revised = stylePath ? replacePmdStyle(source, await readVaultStyle(stylePath)) : source;
+  var styleSection = original.sections.find(function(section) { return section.name === "style"; });
+  var hasOwnStyle = Boolean(styleSection);
+  var hasEmbeddedStyle = Boolean(
+    hasDefaultLayout() && styleSection &&
+    styleSection.content.trim() === DEFAULT_PMD_STYLE.trim()
+  );
+  var hasEmbeddedFonts = hasDefaultLayout() && DEFAULT_PMD_FONTS.every(function(font) {
+    return original.assets.some(function(asset) {
+      return asset.id === font.id && asset.mediaType === font.mediaType && asset.encoding === "base64";
+    });
+  });
+  var useEmbeddedStyle = Boolean(
+    !stylePath && hasDefaultLayout() &&
+    (!hasOwnStyle || (hasEmbeddedStyle && !hasEmbeddedFonts))
+  );
+
+  var revised = source;
+  if (stylePath) {
+    revised = replacePmdStyle(source, await readVaultStyle(stylePath));
+    revised = ensureReferencedDefaultPmdFonts(revised);
+  } else if (useEmbeddedStyle) {
+    revised = applyDefaultPmdLayout(source);
+  } else {
+    // Un PMD personnel peut lui aussi référencer les polices Tiemessen sans
+    // contenir leurs assets. Le CSS reste inchangé ; seuls les assets manquants
+    // sont ajoutés à la copie temporaire.
+    revised = ensureReferencedDefaultPmdFonts(source);
+  }
+
   var local = parsePmd(revised);
   if (!local.valid) throw new Error("Le PMD avec le style choisi est invalide :\n" + formatProblems(local.problems));
+  var missingAssets = missingStyleAssetReferences(revised);
+  if (missingAssets.length) {
+    throw new Error("Le style référence des assets absents du PMD temporaire : " + missingAssets.join(", ") + ". Ajoutez ces assets au document ou choisissez un autre style.");
+  }
+  var styleLabel = stylePath || (useEmbeddedStyle || (hasEmbeddedStyle && hasEmbeddedFonts)
+    ? BUILT_IN_STYLE_LABEL
+    : hasOwnStyle ? "Style du document" : "Aucun style");
+  var openDocument = dependencies && typeof dependencies.openOfficial === "function"
+    ? dependencies.openOfficial
+    : openOfficial;
   var file;
   try {
-    file = await openOfficial(revised);
+    file = await openDocument(revised);
   } catch (error) {
     throw new Error(engineError(error));
   }
@@ -1209,13 +1327,13 @@ async function prepareTemporaryPmd(source, stylePath) {
   // mémoire si nécessaire, jamais réécrite dans la note ou dans un .pmd.
   if (file.info.stale) {
     try {
-      file = await openOfficial(file.recorded());
+      file = await openDocument(file.recorded());
     } catch (error) {
       throw new Error("Recalcul de la mise en page temporaire impossible : " + (error.message || String(error)));
     }
     if (!file.info.valid) throw new Error("Mise en page temporaire invalide :\n" + formatProblems(file.info.problems));
   }
-  return { source: revised, file: file, stylePath: stylePath || "" };
+  return { source: revised, file: file, stylePath: stylePath || "", styleLabel: styleLabel };
 }
 
 async function prepareCurrentNotePmd(dependencies) {
@@ -1235,8 +1353,8 @@ async function prepareCurrentNotePmd(dependencies) {
     source = converted.source;
   }
 
-  // Le panneau épuré ne crée ni note ni .pmd intermédiaire. Le style par défaut
-  // des réglages est appliqué uniquement à cette copie temporaire en mémoire.
+  // Le panneau épuré ne crée ni note ni .pmd intermédiaire. Le style choisi dans
+  // les réglages, sinon le style intégré si nécessaire, ne modifie que cette copie.
   var prepare = dependencies && typeof dependencies.prepareTemporaryPmd === "function"
     ? dependencies.prepareTemporaryPmd
     : prepareTemporaryPmd;
@@ -1246,6 +1364,7 @@ async function prepareCurrentNotePmd(dependencies) {
     source: prepared.source,
     file: prepared.file,
     stylePath: prepared.stylePath || "",
+    styleLabel: prepared.styleLabel || prepared.stylePath || "Style du document",
     converted: !direct
   };
 }
@@ -1345,7 +1464,7 @@ function renderPmdBlockPages(record) {
   record.pages.replaceChildren();
   record.pages.hidden = false;
   record.status.className = "status ok";
-  record.status.textContent = (file.info.title || "Document PMD") + " : " + file.info.pages + " page(s), " + (record.stylePath || "style du document") + ".";
+  record.status.textContent = (file.info.title || "Document PMD") + " : " + file.info.pages + " page(s), " + (record.styleLabel || record.stylePath || "style du document") + ".";
   for (var index = 0; index < file.info.pages; index += 1) {
     var label = document.createElement("div");
     label.className = "label";
@@ -1369,6 +1488,7 @@ async function updatePmdBlockRecord(record, source, stylePath) {
   record.preparedSource = "";
   record.source = source;
   record.stylePath = stylePath || "";
+  record.styleLabel = "";
   record.status.className = "status";
   record.status.textContent = "Rendu PMD…";
   try {
@@ -1376,6 +1496,7 @@ async function updatePmdBlockRecord(record, source, stylePath) {
     if (token !== record.token) return null;
     record.file = prepared.file;
     record.preparedSource = prepared.source;
+    record.styleLabel = prepared.styleLabel || prepared.stylePath || "Style du document";
     renderPmdBlockPages(record);
     return prepared;
   } catch (error) {
@@ -1425,6 +1546,7 @@ function renderPmdCodeBlock(source, el, ctx) {
     preparedSource: "",
     blockIndex: guessPmdBlockIndex(sourcePath, source, previousIndex),
     stylePath: config ? config.defaultStyle : "",
+    styleLabel: "",
     file: null,
     urls: [],
     token: 0,
@@ -1566,8 +1688,8 @@ function insertTemplate() {
     return null;
   }
   var title = basename(currentPath).replace(/\.[^.]+$/, "");
-  // Ne pas injecter les cinq polices dans l'éditeur : le modèle reste léger.
-  // La mise en page officielle pourra être ajoutée lors d'un build complet.
+  // Ne pas injecter les polices intégrées dans l'éditeur : le modèle reste léger.
+  // La mise en page Tiemessen intégrée pourra être ajoutée lors d'un build complet.
   var template = assemblePmd([
     { key: "title", value: title },
     { key: "lang", value: config.defaultLanguage || "fr" }
@@ -2424,7 +2546,7 @@ function staticCompactPanelHtml() {
   return [
     '<div class="nr-pmd nr-pmd-compact">',
     '<style>', pluginStyles(), '</style>',
-    '<div class="help">La note courante est convertie automatiquement en PMD temporaire, puis ouverte dans le Grand aperçu. Le style par défaut vient des réglages. Aucun fichier intermédiaire n’est créé.</div>',
+    '<div class="help">La note courante est convertie automatiquement en PMD temporaire, puis ouverte dans le Grand aperçu. Le style choisi dans les réglages est prioritaire ; sinon, le style du document est conservé et ' + BUILT_IN_STYLE_LABEL + ' sert de repli. Les polices Tiemessen référencées sont ajoutées si elles manquent. Aucun fichier intermédiaire n’est créé.</div>',
     '<div class="row"><button type="button" class="st-test-btn" data-action="refresh">Rafraîchir</button></div>',
     '<div data-role="status" class="status" role="status">Ouverture de la note courante…</div>',
     '</div>'
@@ -2484,7 +2606,7 @@ function makeCompactPanel(container, dependencies) {
       await openPreview(prepared.file, prepared.path || prepared.file.info.title || "Document PMD");
       if (token !== state.token) return null;
       var subject = prepared.converted === false ? "Document PMD courant" : "Note courante convertie";
-      say(subject + " : " + prepared.file.info.pages + " page(s) dans le Grand aperçu. " + (prepared.stylePath || "Style du document") + ". Aucun fichier intermédiaire créé.", "ok");
+      say(subject + " : " + prepared.file.info.pages + " page(s) dans le Grand aperçu. " + (prepared.styleLabel || prepared.stylePath || "Style du document") + ". Aucun fichier intermédiaire créé.", "ok");
       return prepared;
     } catch (error) {
       if (token === state.token) say(actionError("refresh", error), "error");
@@ -2527,14 +2649,10 @@ function registerSidebarPanel() {
   resetLargePmdPreview();
   api.ui.removeSidebarPanel("pmd-panel");
   api.ui.removeSidebarPanel(LARGE_PREVIEW_PANEL_ID);
-  // PluginMount ne recharge que si la fonction render change. Une closure
-  // nouvelle force donc Noteriv à remplacer le panneau déjà ouvert.
-  api.ui.addSidebarPanel({
-    id: "pmd-panel",
-    title: panelTitle(),
-    icon: PMD_ICON,
-    render: function(container) { return renderPanel(container); }
-  });
+  // Noteriv conserve l'ordre d'insertion de sa Map et affiche les panneaux
+  // ouverts dans cet ordre, après les volets centraux. Enregistrer d'abord le
+  // Grand aperçu le place donc entre ces volets et le panneau de réglages,
+  // même si le panneau épuré est ouvert avant de déclencher l'aperçu.
   // Le Grand aperçu est disponible dans les deux modes : le panneau détaillé
   // l'ouvre par son bouton, le panneau épuré l'ouvre automatiquement.
   api.ui.addSidebarPanel({
@@ -2542,6 +2660,14 @@ function registerSidebarPanel() {
     title: LARGE_PREVIEW_PANEL_TITLE,
     icon: LARGE_PREVIEW_ICON,
     render: function(container) { return renderLargePmdPreview(container); }
+  });
+  // PluginMount ne recharge que si la fonction render change. Une closure
+  // nouvelle force donc Noteriv à remplacer le panneau déjà ouvert.
+  api.ui.addSidebarPanel({
+    id: "pmd-panel",
+    title: panelTitle(),
+    icon: PMD_ICON,
+    render: function(container) { return renderPanel(container); }
   });
 }
 
@@ -2573,8 +2699,8 @@ function staticSettingsHtml() {
     '<label class="section-label">Importer le moteur officiel <code>pmd.wasm</code><input class="st-text-input" data-role="engine-file" type="file" accept=".wasm,application/wasm"></label>',
     '<p class="help">Si le moteur n’est pas déjà intégré au plugin, téléchargez <code>pmd.wasm</code> depuis <code>https://portablemarkdown.com/pmd.wasm</code>, puis importez-le ici. Il sera conservé en Base64 dans le coffre et restera disponible hors ligne après un redémarrage. Un moteur importé reste prioritaire jusqu’à ce que vous restauriez le moteur intégré.</p>',
     '<label class="section-label">Panneau latéral<select class="st-select" data-role="panel-mode"><option value="detailed">Panneau détaillé</option><option value="compact" selected>Panneau épuré (par défaut)</option></select></label>',
-    '<label class="section-label">Style CSS par défaut pour les aperçus et le panneau épuré (.css ou .md)<select class="st-select" data-role="default-style"><option value="">Style propre à chaque document PMD</option></select></label>',
-    '<p class="help">Les fichiers .css et .md du coffre sont listés. Un fichier .md doit contenir uniquement du CSS brut UTF-8, sans texte Markdown ni fence. Ce modèle est appliqué à la conversion automatique du panneau épuré et aux aperçus temporaires, sans modifier la note de style ni les documents PMD.</p>',
+    '<label class="section-label">Style CSS pour les aperçus et le panneau épuré (.css ou .md)<select class="st-select" data-role="default-style"><option value="">Style du document, sinon ' + BUILT_IN_STYLE_LABEL + '</option></select></label>',
+    '<p class="help">Sans choix, le style du document est conservé ; les conversions Markdown et les PMD sans style utilisent ' + BUILT_IN_STYLE_LABEL + ', avec ses polices embarquées. Un fichier .css ou .md choisi ici reste prioritaire et reçoit automatiquement les polices Tiemessen qu’il référence si elles manquent. Un .md doit contenir uniquement du CSS brut UTF-8, sans texte Markdown ni fence. Aucun document source n’est modifié.</p>',
     '<label class="section-label">Langue par défaut pour les nouvelles conversions<input class="st-text-input" data-role="language" type="text" maxlength="20"></label>',
     '<div class="row"><button type="button" class="st-test-btn" data-action="save">Enregistrer les réglages</button><button type="button" class="st-test-btn" data-action="test">Tester le moteur</button><button type="button" class="st-test-btn" data-action="restore">Réutiliser le moteur intégré</button></div>',
     '<div data-role="status" class="status" role="status"></div>',
@@ -2596,7 +2722,7 @@ function renderSettings(container) {
   language.value = config.defaultLanguage;
   panelMode.value = config.panelMode;
   var styleOptionsReady = listStyleFiles().then(function(result) {
-    fillStyleSelect(defaultStyle, result.files, config.defaultStyle, "Style propre à chaque document PMD");
+    fillStyleSelect(defaultStyle, result.files, config.defaultStyle, "Style du document, sinon " + BUILT_IN_STYLE_LABEL);
   }).catch(function(error) {
     status.textContent = "Styles CSS impossibles à lister : " + error.message;
   });
@@ -2742,6 +2868,10 @@ module.exports = {
     assemblePmd: assemblePmd,
     normalizeStyleCss: normalizeStyleCss,
     replacePmdStyle: replacePmdStyle,
+    applyDefaultPmdLayout: applyDefaultPmdLayout,
+    ensureReferencedDefaultPmdFonts: ensureReferencedDefaultPmdFonts,
+    missingStyleAssetReferences: missingStyleAssetReferences,
+    defaultStyleLabel: function() { return BUILT_IN_STYLE_LABEL; },
     readStyleFile: readStyleFile,
     hasDefaultLayout: hasDefaultLayout,
     staticPanelHtml: staticPanelHtml,
@@ -2753,6 +2883,7 @@ module.exports = {
     staticCompactPanelHtml: staticCompactPanelHtml,
     staticSettingsHtml: staticSettingsHtml,
     renderSettings: renderSettings,
+    registerSidebarPanel: registerSidebarPanel,
     convertCurrentToPmd: convertCurrentToPmd,
     insertTemplate: insertTemplate,
     actionError: actionError,
@@ -2773,4 +2904,5 @@ module.exports = {
     hasEmbeddedWasm: function() { return Boolean(EMBEDDED_PMD_WASM_BASE64); }
   }
 };
+
 

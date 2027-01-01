@@ -1,8 +1,8 @@
 {
   "id": "portable-markdown",
   "name": "Portable Markdown",
-  "version": "0.5.5",
-  "description": "Render ```pmd code blocks as SVG pages, automatically convert and preview the current note in compact mode, edit PMD in the detailed panel, apply vault CSS or raw-CSS Markdown styles, view adjacent resizable SVG previews, and export PDF from the detailed panel. Compact mode uses temporary in-memory PMD and only a refresh button. Requires Noteriv desktop v4.10.0+.",
+  "version": "0.5.8",
+  "description": "Render ```pmd code blocks as SVG pages, automatically convert and preview the current note in compact mode with the built-in monochrome Tiemessen style, edit PMD in the detailed panel, apply vault CSS or raw-CSS Markdown styles with automatic embedded-font injection, view adjacent resizable SVG previews ordered before the settings panel, and export PDF from the detailed panel. Compact mode uses temporary in-memory PMD and only a refresh button. Requires Noteriv desktop v4.10.0+.",
   "author": "Christian Simon",
   "main": "main.js",
   "minAppVersion": "4.10.0",

@@ -489,6 +489,16 @@ test("Noteriv enregistre les commandes et la commande convertit sans écraser", 
   assert.equal(env.files.has("Notes/Test-2.pmd"), true);
 });
 
+test("Noteriv place le Grand aperçu avant le panneau de réglages", () => {
+  const expectedOrder = ["pmd-large-preview", "pmd-panel"];
+  assert.deepEqual([...env.panels.keys()], expectedOrder);
+
+  // Changer de mode ou de style réenregistre les deux panneaux. Noteriv les
+  // affiche dans l'ordre de sa Map, indépendamment de leur ordre d'ouverture.
+  plugin._test.registerSidebarPanel();
+  assert.deepEqual([...env.panels.keys()], expectedOrder);
+});
+
 test("l’icône et les styles du panneau suivent les conventions de Noteriv", () => {
   const panel = env.panels.get("pmd-panel");
   assert.match(panel.icon, /^<svg[\s>]/);
@@ -1205,13 +1215,13 @@ test("Sauvegarder n’écrit rien si le choix du PDF est annulé", async () => {
 
 test("le processeur pmd applique le style par défaut sans modifier la note avec le vrai moteur", async (t) => {
   if (!plugin._test.hasEmbeddedWasm() || !plugin._test.hasDefaultLayout()) {
-    t.skip("Build complet avec pmd.wasm et les cinq polices requis.");
+    t.skip("Build complet avec pmd.wasm et les polices intégrées requises.");
     return;
   }
   const converted = await plugin._test.markdownToPmd("# Hello\n\nA single paragraph.", "Notes/Test.md");
   const styleMatch = converted.source.match(/%PMD:style\n([\s\S]*?)\n%PMD:asset /);
   assert.ok(styleMatch);
-  const css = styleMatch[1].replace("font-size: 10.5pt", "font-size: 12pt");
+  const css = styleMatch[1].replace("font-size: 12pt", "font-size: 13pt");
   assert.notEqual(css, styleMatch[1]);
   env.files.set("Styles/default.md", css);
   env.files.set(".noteriv/plugins/portable-markdown/config.json", JSON.stringify({
@@ -1254,7 +1264,7 @@ test("le vrai moteur intégré ouvre un PMD converti avec sa mise en page et pro
     return;
   }
   if (!plugin._test.hasDefaultLayout()) {
-    t.skip("Les cinq polices officielles sont absentes ; exécuter build-pmd-wasm.sh pour activer ce test.");
+    t.skip("Les polices du style intégré sont absentes ; exécuter build-pmd-wasm.sh pour activer ce test.");
     return;
   }
   const converted = await plugin._test.markdownToPmd([
@@ -1280,7 +1290,7 @@ test("le vrai moteur détecte une mise en page obsolète après un changement de
     return;
   }
   if (!plugin._test.hasDefaultLayout()) {
-    t.skip("Les cinq polices officielles sont absentes ; exécuter build-pmd-wasm.sh pour activer ce test.");
+    t.skip("Les polices du style intégré sont absentes ; exécuter build-pmd-wasm.sh pour activer ce test.");
     return;
   }
   const converted = await plugin._test.markdownToPmd("# Style\n\nUn paragraphe pour vérifier la pagination.", "Style.md");
@@ -1288,8 +1298,8 @@ test("le vrai moteur détecte une mise en page obsolète après un changement de
   assert.equal(initial.info.valid, true, JSON.stringify(initial.info.problems));
   const recorded = initial.recorded();
   const styleMatch = converted.source.match(/%PMD:style\n([\s\S]*?)\n%PMD:asset /);
-  assert.ok(styleMatch, "Section style officielle introuvable");
-  const changedCss = styleMatch[1].replace("font-size: 10.5pt", "font-size: 12pt");
+  assert.ok(styleMatch, "Section style intégré introuvable");
+  const changedCss = styleMatch[1].replace("font-size: 12pt", "font-size: 13pt");
   assert.notEqual(changedCss, styleMatch[1]);
 
   const revised = plugin._test.replacePmdStyle(recorded, changedCss);
@@ -1300,3 +1310,223 @@ test("le vrai moteur détecte une mise en page obsolète après un changement de
   assert.equal(fixed.info.stale, false);
 });
 
+
+test("le style intégré est monochrome strict, conserve les graisses et justifie les paragraphes", () => {
+  const css = fs.readFileSync(path.join(__dirname, "..", "vendor", "default-style.css"), "utf8");
+  const colors = [...new Set(css.match(/#[0-9a-fA-F]{3,8}\b/g) || [])].sort();
+  assert.deepEqual(colors, ["#000000", "#ffffff"]);
+  assert.match(css, /^p\s*\{[^}]*text-align:\s*justify;/m);
+  assert.match(css, /h1 \{ font-size: 2\.1em; font-weight: 500;/);
+  assert.match(css, /h2 \{ font-size: 1\.6em; font-weight: 600;/);
+  assert.match(css, /h4 \{ font-size: 1em; font-weight: 700;/);
+  assert.match(css, /strong \{ font-weight: 600; \}/);
+  assert.equal((css.match(/@font-face\s*\{/g) || []).length, 15);
+  assert.match(css, /font-family: "Newsreader"; src: url\(asset:newsreader-semibold-italic\); font-weight: 600; font-style: italic;/);
+  assert.match(css, /font-family: "Cabin"; src: url\(asset:cabin-medium\); font-weight: 500; font-style: normal;/);
+  assert.match(css, /font-family: "Noto Sans Mono"; src: url\(asset:notosansmono-regular\); font-weight: 400; font-style: normal;/);
+});
+
+test("le panneau épuré utilise le style intégré sans aucun réglage", async (t) => {
+  if (!plugin._test.hasDefaultLayout()) {
+    t.skip("Les polices du style intégré sont absentes ; exécuter build-pmd-wasm.sh.");
+    return;
+  }
+  plugin.onUnload();
+  const markdown = "# Sans réglage\n\nUn paragraphe **gras**, *italique* et ***les deux***.";
+  env = createEnvironment({
+    "Notes/Test.md": markdown,
+    ".noteriv/plugins/portable-markdown/config.json": JSON.stringify({
+      defaultLanguage: "fr",
+      panelMode: "compact",
+      defaultStyle: ""
+    })
+  });
+  env.setEditorContent(markdown);
+  await plugin.onLoad(env.api);
+  const opened = [];
+  const prepared = await plugin._test.prepareCurrentNotePmd({
+    prepareTemporaryPmd: (source, stylePath) => plugin._test.prepareTemporaryPmd(source, stylePath, {
+      openOfficial: async (revised) => {
+        opened.push(revised);
+        return { info: { valid: true, stale: false }, recorded: () => revised };
+      }
+    })
+  });
+  assert.equal(prepared.converted, true);
+  assert.equal(prepared.stylePath, "");
+  assert.equal(prepared.styleLabel, plugin._test.defaultStyleLabel());
+  assert.equal(opened.length, 1);
+  const parsed = plugin._test.parsePmd(prepared.source);
+  assert.equal(parsed.valid, true, JSON.stringify(parsed.problems));
+  const style = parsed.sections.find((section) => section.name === "style");
+  assert.match(style.content, /text-align: justify/);
+  assert.match(style.content, /color: #000000/);
+  assert.equal(parsed.assets.filter((asset) => asset.mediaType === "font/ttf").length, 15);
+  assert.deepEqual(plugin._test.missingStyleAssetReferences(prepared.source), []);
+  assert.equal(env.files.get("Notes/Test.md"), markdown);
+  assert.equal(env.files.has("Notes/Test.pmd"), false);
+});
+
+test("le style personnel est conservé et l’injection préserve les autres sections", async (t) => {
+  if (!plugin._test.hasDefaultLayout()) {
+    t.skip("Les polices du style intégré sont absentes ; exécuter build-pmd-wasm.sh.");
+    return;
+  }
+  const minimal = fs.readFileSync(path.join(__dirname, "minimal.pmd"), "utf8");
+  const withSections = minimal.replace("%PMD:end", [
+    "%PMD:style",
+    "body { color: #123456; }",
+    "%PMD:asset image-1.svg image/svg+xml utf8",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"></svg>",
+    "%PMD:layout",
+    "version 1",
+    "%PMD:end"
+  ].join("\n"));
+  const opened = [];
+  const dependencies = {
+    openOfficial: async (source) => {
+      opened.push(source);
+      return { info: { valid: true, stale: false }, recorded: () => source };
+    }
+  };
+  const personal = await plugin._test.prepareTemporaryPmd(withSections, "", dependencies);
+  assert.equal(personal.source, withSections);
+  assert.equal(personal.styleLabel, "Style du document");
+  assert.equal(opened[0], withSections);
+
+  const withoutStyle = withSections.replace("%PMD:style\nbody { color: #123456; }\n", "");
+  const injected = await plugin._test.prepareTemporaryPmd(withoutStyle, "", dependencies);
+  assert.equal(injected.styleLabel, plugin._test.defaultStyleLabel());
+  assert.match(injected.source, /%PMD:asset image-1\.svg image\/svg\+xml utf8\n<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="10" height="10"><\/svg>/);
+  assert.match(injected.source, /%PMD:layout\nversion 1\n%PMD:end\n$/);
+  assert.equal(plugin._test.parsePmd(injected.source).valid, true);
+  assert.equal(plugin._test.parsePmd(injected.source).assets.filter((asset) => asset.mediaType === "font/ttf").length, 15);
+  assert.deepEqual(plugin._test.missingStyleAssetReferences(injected.source), []);
+  assert.equal(withoutStyle.includes("newsreader-regular"), false, "La source ne doit jamais être modifiée");
+});
+
+test("les quinze polices embarquées sont statiques et portent les bonnes graisses", async (t) => {
+  if (!plugin._test.hasDefaultLayout()) {
+    t.skip("Les polices du style intégré sont absentes ; exécuter build-pmd-wasm.sh.");
+    return;
+  }
+  const expected = {
+    "newsreader-regular": [400, false],
+    "newsreader-italic": [400, true],
+    "newsreader-medium": [500, false],
+    "newsreader-medium-italic": [500, true],
+    "newsreader-semibold": [600, false],
+    "newsreader-semibold-italic": [600, true],
+    "newsreader-bold": [700, false],
+    "newsreader-bold-italic": [700, true],
+    "cabin-regular": [400, false],
+    "cabin-italic": [400, true],
+    "cabin-medium": [500, false],
+    "cabin-medium-italic": [500, true],
+    "cabin-semibold": [600, false],
+    "cabin-semibold-italic": [600, true],
+    "notosansmono-regular": [400, false]
+  };
+  const converted = await plugin._test.markdownToPmd("# Polices\n\nTexte.", "Test.md");
+  const assets = plugin._test.parsePmd(converted.source).assets.filter((asset) => asset.mediaType === "font/ttf");
+  assert.deepEqual(assets.map((asset) => asset.id).sort(), Object.keys(expected).sort());
+  for (const asset of assets) {
+    const bytes = Buffer.from(asset.content.replace(/\s/g, ""), "base64");
+    const tableCount = bytes.readUInt16BE(4);
+    const tables = new Map();
+    for (let index = 0; index < tableCount; index += 1) {
+      const record = 12 + index * 16;
+      const tag = bytes.toString("ascii", record, record + 4);
+      tables.set(tag, { offset: bytes.readUInt32BE(record + 8), length: bytes.readUInt32BE(record + 12) });
+    }
+    assert.equal(tables.has("fvar"), false, asset.id + " ne doit pas être variable");
+    assert.equal(tables.has("cmap"), true, asset.id);
+    assert.equal(tables.has("head"), true, asset.id);
+    assert.equal(tables.has("glyf") || tables.has("CFF "), true, asset.id);
+    const os2 = tables.get("OS/2");
+    assert.ok(os2 && os2.length >= 64, asset.id + " : table OS/2 absente");
+    assert.equal(bytes.readUInt16BE(os2.offset + 4), expected[asset.id][0], asset.id + " : graisse");
+    const selection = bytes.readUInt16BE(os2.offset + 62);
+    assert.equal(Boolean(selection & 1), expected[asset.id][1], asset.id + " : italique");
+  }
+});
+
+test("un style Tiemessen explicite reçoit les polices absentes dans le PMD temporaire", async (t) => {
+  if (!plugin._test.hasDefaultLayout()) {
+    t.skip("Les polices du style intégré sont absentes ; exécuter build-pmd-wasm.sh.");
+    return;
+  }
+  const minimal = fs.readFileSync(path.join(__dirname, "minimal.pmd"), "utf8");
+  const css = fs.readFileSync(path.join(__dirname, "..", "vendor", "default-style.css"), "utf8");
+  env.files.set("Styles/tiemessen.md", css);
+  const opened = [];
+  const prepared = await plugin._test.prepareTemporaryPmd(minimal, "Styles/tiemessen.md", {
+    openOfficial: async (source) => {
+      opened.push(source);
+      return { info: { valid: true, stale: false }, recorded: () => source };
+    }
+  });
+  assert.equal(prepared.stylePath, "Styles/tiemessen.md");
+  assert.equal(prepared.styleLabel, "Styles/tiemessen.md");
+  assert.equal(opened.length, 1);
+  const parsed = plugin._test.parsePmd(prepared.source);
+  assert.equal(parsed.valid, true, JSON.stringify(parsed.problems));
+  assert.equal(parsed.assets.filter((asset) => asset.mediaType === "font/ttf").length, 15);
+  assert.deepEqual(plugin._test.missingStyleAssetReferences(prepared.source), []);
+  assert.equal(plugin._test.parsePmd(minimal).assets.length, 0, "La source reste sans polices");
+  assert.equal(env.files.get("Styles/tiemessen.md"), css, "La note de style n'est pas modifiée");
+  assert.equal(env.files.has("Notes/Test.pmd"), false);
+});
+
+test("un style personnel referenciant Tiemessen recoit seulement ses polices manquantes", async (t) => {
+  if (!plugin._test.hasDefaultLayout()) {
+    t.skip("Les polices du style intégré sont absentes ; exécuter build-pmd-wasm.sh.");
+    return;
+  }
+  const minimal = fs.readFileSync(path.join(__dirname, "minimal.pmd"), "utf8");
+  const css = "@font-face { font-family: \"Newsreader\"; src: url(asset:newsreader-regular); font-weight: 400; }\nbody { font-family: \"Newsreader\"; color: #123456; }";
+  const personal = minimal.replace("%PMD:end", "%PMD:style\n" + css + "\n%PMD:end");
+  const prepared = await plugin._test.prepareTemporaryPmd(personal, "", {
+    openOfficial: async (source) => ({ info: { valid: true, stale: false }, recorded: () => source })
+  });
+  assert.equal(prepared.styleLabel, "Style du document");
+  const parsed = plugin._test.parsePmd(prepared.source);
+  assert.deepEqual(parsed.assets.map((asset) => asset.id), ["newsreader-regular"]);
+  assert.equal(parsed.sections.find((section) => section.name === "style").content, css);
+  assert.deepEqual(plugin._test.missingStyleAssetReferences(prepared.source), []);
+  assert.equal(plugin._test.parsePmd(personal).assets.length, 0);
+});
+
+test("un asset personnel réellement absent est signalé avant le moteur", async (t) => {
+  if (!plugin._test.hasDefaultLayout()) {
+    t.skip("Les polices du style intégré sont absentes ; exécuter build-pmd-wasm.sh.");
+    return;
+  }
+  const minimal = fs.readFileSync(path.join(__dirname, "minimal.pmd"), "utf8");
+  const personal = minimal.replace("%PMD:end", "%PMD:style\nbody { background-image: url(asset:missing-custom); }\n%PMD:end");
+  let opened = false;
+  await assert.rejects(
+    plugin._test.prepareTemporaryPmd(personal, "", {
+      openOfficial: async (source) => { opened = true; return { info: { valid: true, stale: false }, recorded: () => source }; }
+    }),
+    /assets absents du PMD temporaire : missing-custom/
+  );
+  assert.equal(opened, false);
+});
+
+test("le vrai moteur accepte un style Tiemessen explicite et injecte ses polices", async (t) => {
+  if (!plugin._test.hasEmbeddedWasm() || !plugin._test.hasDefaultLayout()) {
+    t.skip("Build complet avec pmd.wasm et les polices intégrées requises.");
+    return;
+  }
+  const minimal = fs.readFileSync(path.join(__dirname, "minimal.pmd"), "utf8");
+  const css = fs.readFileSync(path.join(__dirname, "..", "vendor", "default-style.css"), "utf8");
+  env.files.set("Styles/tiemessen.md", css);
+  const prepared = await plugin._test.prepareTemporaryPmd(minimal, "Styles/tiemessen.md");
+  assert.equal(prepared.file.info.valid, true, JSON.stringify(prepared.file.info.problems));
+  assert.ok(prepared.file.info.pages >= 1);
+  assert.match(prepared.file.page(0), /<svg[\s>]/);
+  assert.equal(plugin._test.parsePmd(prepared.source).assets.filter((asset) => asset.mediaType === "font/ttf").length, 15);
+  assert.deepEqual(plugin._test.missingStyleAssetReferences(prepared.source), []);
+  assert.equal(plugin._test.parsePmd(minimal).assets.length, 0);
+});

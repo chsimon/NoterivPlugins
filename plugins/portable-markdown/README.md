@@ -5,9 +5,10 @@ Edit **Portable Markdown (PMD)** files in Noteriv, render ` ```pmd ` fenced code
 ## Features
 
 - Render complete PMD documents inside ` ```pmd ` code blocks as full-width SVG pages in live preview, reading mode, and split view.
-- Switch between two sidebar panels in **Settings > Portable Markdown**:
+- Choose the main sidebar panel in **Settings > Portable Markdown**:
   - **Panneau épuré**, the default, with only **Rafraîchir**. Opening it automatically converts the current note to a temporary PMD and opens the adjacent **Grand aperçu PMD**.
-  - **Panneau détaillé**, with the full PMD editor, conversion, validation, layout, sidebar preview and an adjacent, resizable SVG preview panel, and export controls.
+  - **Panneau détaillé**, with the full PMD editor, conversion, validation, layout, sidebar preview and export controls.
+- Keep the resizable **Grand aperçu PMD** between the central editor panes and the main settings panel, regardless of which panel is opened first.
 - Work only on the current note in compact mode. The active PMD is temporary, is never edited manually, and no intermediate `.pmd` file is written.
 - Choose a default vault style file (`.css` or `.md` containing raw CSS) for code-block previews and automatic compact-panel conversion.
 - Export PDF from the detailed panel.
@@ -21,7 +22,7 @@ Edit **Portable Markdown (PMD)** files in Noteriv, render ` ```pmd ` fenced code
 - Convert the current Markdown note to PMD using `api.app.currentFile` at click time, and extract a PMD body to Markdown.
 - Preserve fenced code blocks, indented code, and inline code during conversion.
 - Embed local textual SVG images as UTF-8 assets.
-- Use the official style and five Noto fonts in full builds.
+- Use the built-in monochrome Tiemessen style and 15 static Newsreader, Cabin, and Noto Sans Mono font faces in full builds, with their OFL licenses.
 - Restore the embedded engine after importing a replacement.
 - Follow the active Noteriv theme, with the SVG panel and command icon.
 
@@ -29,7 +30,7 @@ Edit **Portable Markdown (PMD)** files in Noteriv, render ` ```pmd ` fenced code
 
 - Noteriv desktop v4.10.0 or newer.
 - A `main.js` built with the official engine and fonts is recommended. Importing only `pmd.wasm` enables validation but does not provide the official fonts and default layout.
-- The compact panel, automatic adjacent preview, and vault style selector are desktop features. Mobile has a reduced plugin sandbox and is not the target of version 0.5.5.
+- The compact panel, automatic adjacent preview, and vault style selector are desktop features. Mobile has a reduced plugin sandbox and is not the target of version 0.5.8.
 
 ## Installation
 
@@ -39,7 +40,7 @@ Edit **Portable Markdown (PMD)** files in Noteriv, render ` ```pmd ` fenced code
 4. Open **Settings > Ecosystem > Plugins** and enable **Portable Markdown** if needed.
 5. Open **Panneau épuré** or select **Panneau détaillé** in **Settings > Portable Markdown**.
 
-Noteriv downloads only `manifest.json` and `main.js` for community plugins. The full MIT notices for `pmd-web` and `pmd-rs` are therefore embedded as comments in `main.js`. The Noto SIL Open Font License is also embedded when the fonts are included.
+Noteriv downloads only `manifest.json` and `main.js` for community plugins. The full MIT notices for `pmd-web` and `pmd-rs` are therefore embedded as comments in `main.js`. The three SIL Open Font License texts for Newsreader, Cabin, and Noto Sans Mono are also embedded when the fonts are included.
 
 ## Usage
 
@@ -48,8 +49,10 @@ Noteriv downloads only `manifest.json` and `main.js` for community plugins. The 
 **Settings > Portable Markdown** provides:
 
 - **Panneau latéral**: **Panneau épuré** by default, or **Panneau détaillé**.
-- **Style CSS par défaut**: a `.css` or `.md` file from the vault, or **Style propre à chaque document PMD** when the field is empty.
+- **Style CSS par défaut**: a `.css` or `.md` file from the vault, or **Style du document, sinon Tiemessen monochrome (intégré)** when the field is empty.
 - The existing default language and offline engine controls.
+
+Style priority is: an explicitly selected vault style, then the PMD document's own style, then the built-in Tiemessen style for Markdown conversions and PMD documents without a style. Temporary previews automatically add any missing embedded Tiemessen fonts referenced by the selected CSS while preserving the CSS and the document's other sections.
 
 A `.md` style file must contain **only raw UTF-8 CSS**, without Markdown prose, headings, or code fences. This lets a Noteriv note serve as the shared default style for the compact panel and code-block previews. The style note itself is never changed.
 
@@ -86,7 +89,7 @@ Opening **Panneau épuré** immediately reads the note returned by `api.app.curr
 
 - A current `.pmd` document is used directly. A Markdown note is converted to PMD in memory.
 - The default `.css` or raw-CSS `.md` style from Settings is applied to this temporary copy. If the official engine reports a stale layout, it is recalculated in memory.
-- **Grand aperçu PMD** then opens automatically beside the compact panel. No intermediate document, `.pmd` file, or editor panel is created.
+- **Grand aperçu PMD** then opens automatically between the central editor panes and the compact panel. No intermediate document, `.pmd` file, or editor panel is created.
 - **Rafraîchir** is the only button. It reads the currently active note again, reconverts it if needed, and replaces the large preview.
 - Closing or replacing the compact panel closes its large preview.
 
@@ -105,7 +108,7 @@ The detailed panel keeps the full workflow:
 3. Click **Enregistrer** to write the `.pmd` file.
 4. Use **Aperçu latéral** for the existing sidebar preview, **Grand aperçu** for the adjacent SVG panel, **Exporter PDF**, or **Extraire en .md**.
 
-**Grand aperçu** opens a second Noteriv plugin panel beside the detailed panel, which remains open. It contains every generated SVG page with vertical scrolling. Drag the panel's left edge to resize it, double-click that edge to reset its width, or focus the separator and use the left and right arrow keys. Close it with the panel's **×** button or its ribbon button. It uses independent image URLs and does not change the sidebar preview, the PMD source, or any vault file.
+**Grand aperçu** opens a second Noteriv plugin panel between the central editor panes and the detailed panel, which remains open to its right. It contains every generated SVG page with vertical scrolling. Drag the panel's left edge to resize it, double-click that edge to reset its width, or focus the separator and use the left and right arrow keys. Close it with the panel's **×** button or its ribbon button. It uses independent image URLs and does not change the sidebar preview, the PMD source, or any vault file.
 
 Unsaved panel text is kept in memory and can be restored after closing the panel, switching files, clicking **Nouveau**, or converting a note. Drafts last for the current application session, not across a full application restart.
 
@@ -113,7 +116,7 @@ Before overwriting the loaded file, the plugin reads it again. If it changed or 
 
 ### Style file limits
 
-Vault and local `.css` and `.md` style files must be UTF-8 and no larger than 2 MB. A `.md` style file contains raw CSS only, not a fenced code block or a Markdown document with embedded CSS. CSS lines cannot start with `%PMD:`, which prevents accidental injection of PMD sections. Every `url(asset:...)` reference must match an asset already present in the document. Choosing a style file does not import font files automatically.
+Vault and local `.css` and `.md` style files must be UTF-8 and no larger than 2 MB. A `.md` style file contains raw CSS only, not a fenced code block or a Markdown document with embedded CSS. CSS lines cannot start with `%PMD:`, which prevents accidental injection of PMD sections. In temporary previews, every `url(asset:...)` reference must match an asset already present in the document or one of the embedded Tiemessen fonts, which are added automatically when missing. Other missing assets are reported before the official engine runs. Manually applying a style in the detailed panel still requires every referenced asset to be present.
 
 ## Offline behavior and engine selection
 
@@ -147,13 +150,13 @@ node --check main.js
 node --test tests/test.js
 ```
 
-The suite contains 48 tests. Without `pmd.wasm` and all five fonts, the three real-engine tests are explicitly skipped. A full build should run all 48 tests, including official engine validation, SVG generation, stale-layout detection, default-style code-block rendering, automatic compact-panel conversion and large-preview opening, refresh after a note change, panel remounting, adjacent SVG panel viewing and resizing, and confirmation that no intermediate file is written.
+The suite contains 57 tests. Without `pmd.wasm`, the four real-engine tests are explicitly skipped. A full build should run all 57 tests, including official engine validation, SVG generation, stale-layout detection, default-style code-block rendering, automatic compact-panel conversion and large-preview opening, panel order, refresh after a note change, panel remounting, adjacent SVG panel viewing and resizing, embedded-font injection, and confirmation that no intermediate file is written.
 
-To compile the official engine and fonts, run `./build-pmd-wasm.sh` with Git, Node.js, rustup, and network access available. See `build-pmd-wasm.sh` for the pinned official build steps. Run `node build.js` again after changing `src/main.template.js` and before publishing `main.js`.
+To compile the official engine and fonts, run `./build-pmd-wasm.sh` with Git, Node.js, rustup, curl, and network access available. See `build-pmd-wasm.sh` for the pinned font versions and official build steps. Run `node build.js` again after changing `src/main.template.js` and before publishing `main.js`. A local build without `pmd.wasm` is only for tests and must not be published as a complete plugin.
 
 ## Third-party notices
 
-See `THIRD_PARTY_NOTICES.md` for details. The complete MIT texts for `pmd-web` and `pmd-rs` are also embedded in `main.js`, and the SIL Open Font License is embedded when the Noto fonts are included.
+See `THIRD_PARTY_NOTICES.md` for details. The complete MIT texts for `pmd-web` and `pmd-rs` are also embedded in `main.js`, and the three SIL Open Font License texts are embedded when the Newsreader, Cabin, and Noto Sans Mono fonts are included.
 
 ## Sources
 

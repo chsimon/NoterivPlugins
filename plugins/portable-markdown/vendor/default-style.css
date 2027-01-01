@@ -1,13 +1,160 @@
-@page { @bottom-center { content: counter(page) " / " counter(pages); font-size: 9pt; color: #666; } }
+/* ==========================================================================
+   Tiemessen Light — monochrome strict, transposition du design de Luc Tiemessen
+   https://luctiemessen.github.io
+   Sources : src/styles/tokens.css, base.css et article.css du site.
 
-body { font-family: "Noto Serif"; font-size: 10.5pt; line-height: 1.45; }
-h2 { border-bottom: 0.5pt solid #999; padding-bottom: 2pt; }
-blockquote { color: #444; border-inline-start: 2pt solid #bbb; padding-inline-start: 10pt; margin-inline-start: 0; }
-note { border-inline-start: 2pt solid #2e6e5a; padding: 6pt 10pt; background-color: #eef5f2; }
-note.warning, note.caution { border-inline-start: 2pt solid #a4372d; background-color: #f8eeec; }
-footnote { font-size: 0.9em; }
-a { color: #1a4f8b; }
-th { border-bottom: 0.75pt solid #333; }
-td { border-bottom: 0.5pt solid #ccc; }
-pre, code { font-family: "Noto Sans Mono"; font-size: 0.9em; font-weight: 400; font-style: normal; }
-pre { background-color: #f3f3f0; padding: 6pt 8pt; line-height: 1.3; }
+   Palette limitée au noir #000000 et au blanc #ffffff : textes, liens, filets,
+   citations, tableaux et fonds de code n’utilisent aucune autre couleur.
+   Les images conservent leurs propres couleurs, PMD n'ayant pas de filtre CSS.
+
+   Échelle typographique conservée, avec un corps fixe à 12 pt. Les clamp() et
+   les rem du site sont interdits en PMD. Les paragraphes sont justifiés ; les
+   titres, le code, les légendes et les cellules gardent leur alignement initial.
+
+   POLICES STATIQUES EMBARQUÉES DANS LE BUILD DU PLUGIN
+   Newsreader 16 pt : 400, 500, 600 et 700, normales et italiques.
+   Cabin : 400, 500 et 600, normales et italiques. Les faces 600 permettent
+   notamment à strong dans un tableau de conserver la graisse 600 du style.
+   Noto Sans Mono : 400 normale. Le code reste donc en 400 normale, sans
+   synthèse de graisse ou d'italique, conformément aux limites de PMD.
+   Newsreader, Cabin et Noto Sans Mono sont sous SIL OFL ; leurs notices sont
+   incorporées dans main.js avec les fichiers binaires en Base64.
+   ========================================================================== */
+
+@font-face { font-family: "Newsreader"; src: url(asset:newsreader-regular); font-weight: 400; font-style: normal; }
+@font-face { font-family: "Newsreader"; src: url(asset:newsreader-italic); font-weight: 400; font-style: italic; }
+@font-face { font-family: "Newsreader"; src: url(asset:newsreader-medium); font-weight: 500; font-style: normal; }
+@font-face { font-family: "Newsreader"; src: url(asset:newsreader-medium-italic); font-weight: 500; font-style: italic; }
+@font-face { font-family: "Newsreader"; src: url(asset:newsreader-semibold); font-weight: 600; font-style: normal; }
+@font-face { font-family: "Newsreader"; src: url(asset:newsreader-semibold-italic); font-weight: 600; font-style: italic; }
+@font-face { font-family: "Newsreader"; src: url(asset:newsreader-bold); font-weight: 700; font-style: normal; }
+@font-face { font-family: "Newsreader"; src: url(asset:newsreader-bold-italic); font-weight: 700; font-style: italic; }
+@font-face { font-family: "Cabin"; src: url(asset:cabin-regular); font-weight: 400; font-style: normal; }
+@font-face { font-family: "Cabin"; src: url(asset:cabin-italic); font-weight: 400; font-style: italic; }
+@font-face { font-family: "Cabin"; src: url(asset:cabin-medium); font-weight: 500; font-style: normal; }
+@font-face { font-family: "Cabin"; src: url(asset:cabin-medium-italic); font-weight: 500; font-style: italic; }
+@font-face { font-family: "Cabin"; src: url(asset:cabin-semibold); font-weight: 600; font-style: normal; }
+@font-face { font-family: "Cabin"; src: url(asset:cabin-semibold-italic); font-weight: 600; font-style: italic; }
+@font-face { font-family: "Noto Sans Mono"; src: url(asset:notosansmono-regular); font-weight: 400; font-style: normal; }
+
+/* Page A4, marges uniformes et pagination monochrome. */
+@page {
+  size: A4;
+  margin: 25mm;
+  @bottom-center {
+    content: counter(page) " / " counter(pages);
+    font-family: "Cabin";
+    font-size: 9pt;
+    font-weight: 400;
+    color: #000000;
+  }
+}
+
+/* Corps de texte : Newsreader 12 pt, interligne 1.5 comme base.css. */
+body {
+  font-family: "Newsreader";
+  font-size: 12pt;
+  font-weight: 400;
+  font-style: normal;
+  line-height: 1.5;
+  color: #000000;
+}
+
+/* Titres : tailles et graisses de article.css conservées. */
+h1 { font-size: 2.1em; font-weight: 500; line-height: 1.1;
+     margin-top: 1.9em; margin-bottom: 0.5em; break-after: avoid; }
+h2 { font-size: 1.6em; font-weight: 600; line-height: 1.2;
+     margin-top: 2.1em; margin-bottom: 0.55em; break-after: avoid; }
+h3 { font-size: 1.22em; font-weight: 600; line-height: 1.2;
+     margin-top: 1.8em; margin-bottom: 0.45em; break-after: avoid; }
+h4 { font-size: 1em; font-weight: 700; line-height: 1.2;
+     margin-top: 1.6em; margin-bottom: 0.4em; break-after: avoid; }
+
+/* Paragraphes justifiés sur toute la largeur, avec orphelines et veuves. */
+p {
+  line-height: 1.62;
+  margin-bottom: 1.05em;
+  orphans: 2;
+  widows: 2;
+  text-align: justify;
+}
+
+a { color: #000000; text-decoration: underline; }
+strong { font-weight: 600; }
+
+/* Citations : même bordure logique pour les textes ltr et rtl. */
+blockquote {
+  margin-top: 1.6em;
+  margin-bottom: 1.6em;
+  padding-inline-start: 1.15em;
+  border-inline-start: 2pt solid #000000;
+  color: #000000;
+}
+
+/* Code monochrome, en Noto Sans Mono 400 normale sans synthèse PMD. */
+code {
+  font-family: "Noto Sans Mono";
+  font-size: 0.82em;
+  font-weight: 400;
+  font-style: normal;
+  color: #000000;
+  background-color: #ffffff;
+}
+pre {
+  font-family: "Noto Sans Mono";
+  font-size: 0.8em;
+  font-weight: 400;
+  font-style: normal;
+  line-height: 1.55;
+  color: #000000;
+  background-color: #ffffff;
+  text-align: start;
+  padding-top: 1em;
+  padding-bottom: 1em;
+  padding-inline-start: 1.15em;
+  padding-inline-end: 1.15em;
+  margin-top: 1.5em;
+  margin-bottom: 1.5em;
+}
+
+/* Filets et surlignages : le jaune de la feuille PMD par défaut est neutralisé. */
+hr {
+  border-top: 0.5pt solid #000000;
+  margin-top: 2.6em;
+  margin-bottom: 2.6em;
+}
+mark { color: #000000; background-color: #ffffff; }
+
+ul, ol { margin-bottom: 1.1em; padding-inline-start: 1.4em; }
+li { margin-top: 0.35em; margin-bottom: 0.35em; }
+
+/* Tableaux Cabin, avec les graisses et l'alignement du style initial. */
+table {
+  font-family: "Cabin";
+  font-size: 0.875em;
+  line-height: 1.45;
+  margin-top: 1.6em;
+  margin-bottom: 1.6em;
+  color: #000000;
+}
+th, td {
+  padding-top: 0.6em;
+  padding-bottom: 0.6em;
+  padding-inline-end: 1em;
+  border-bottom: 1pt solid #000000;
+  text-align: start;
+}
+thead th {
+  border-bottom: 1pt solid #000000;
+  font-weight: 500;
+  color: #000000;
+}
+caption {
+  font-family: "Newsreader";
+  font-size: 1.0625em;
+  color: #000000;
+  text-align: start;
+  padding-bottom: 0.85em;
+}
+
+/* Les images gardent leur taille naturelle et leurs couleurs intrinsèques. */
