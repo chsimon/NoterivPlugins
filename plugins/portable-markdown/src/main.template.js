@@ -37,7 +37,7 @@ var LARGE_PREVIEW_PANEL_ID = "pmd-large-preview";
 var LARGE_PREVIEW_PANEL_TITLE = "Aperçu PMD";
 var BUILT_IN_STYLE_LABEL = "Tiemessen monochrome (intégré)";
 var LARGE_PREVIEW_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16M7 8h2M15 8h4"/></svg>';
-var PMD_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.4 2h13.5v14.4H5.4Z" stroke-width="2.93"/><path d="M8.7 9.8V5l2 2.4L12.7 5v4.8"/><path d="M3.6 12.9c-1 0-1.8.8-1.8 1.8v5.8c0 1 .8 1.8 1.8 1.8h16.9c1 0 1.8-.8 1.8-1.8v-5.8c0-1-.8-1.8-1.8-1.8" stroke-width="2.87"/></svg>';
+var PMD_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5.4 2h13.5v14.4H5.4Z"/><path d="M8.7 9.8V5l2 2.4L12.7 5v4.8"/><path d="M3.6 12.9c-1 0-1.8.8-1.8 1.8v5.8c0 1 .8 1.8 1.8 1.8h16.9c1 0 1.8-.8 1.8-1.8v-5.8c0-1-.8-1.8-1.8-1.8"/></svg>';
 var SECTION_NAMES = ["meta", "body", "style", "asset", "layout", "form", "comments", "signature", "end"];
 var SECTION_RANK = { meta: 0, body: 1, style: 2, asset: 3, layout: 4, form: 5, comments: 6, signature: 7, end: 8 };
 var SINGLE_SECTIONS = { meta: true, body: true, style: true, layout: true, form: true, comments: true, signature: true, end: true };
