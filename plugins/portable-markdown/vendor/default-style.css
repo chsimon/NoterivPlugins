@@ -13,12 +13,17 @@
 
    POLICES STATIQUES EMBARQUÉES DANS LE BUILD DU PLUGIN
    Newsreader 16 pt : 400, 500, 600 et 700, normales et italiques.
-   Cabin : 400, 500 et 600, normales et italiques. Les faces 600 permettent
-   notamment à strong dans un tableau de conserver la graisse 600 du style.
+   Cabin : 400, 500, 600 et 700, normales et italiques. Les faces 600 permettent
+   notamment à strong dans un tableau de conserver la graisse 600 du style ;
+   les faces 700 sont disponibles pour les styles qui la demandent explicitement.
    Noto Sans Mono : 400 normale. Le code reste donc en 400 normale, sans
    synthèse de graisse ou d'italique, conformément aux limites de PMD.
-   Newsreader, Cabin et Noto Sans Mono sont sous SIL OFL ; leurs notices sont
-   incorporées dans main.js avec les fichiers binaires en Base64.
+   Les glyphes absents des blocs flèches, grec, mathématiques, techniques,
+   géométriques et symboles courants sont ajoutés depuis Noto Sans Math Regular
+   dans chaque face, sans remplacer les dessins existants. Noto Sans Mono
+   conserve une chasse fixe pour ces ajouts. Les quatre polices sources sont
+   sous SIL OFL ; leurs notices sont incorporées dans main.js avec les 17 faces
+   binaires en Base64.
    ========================================================================== */
 
 @font-face { font-family: "Newsreader"; src: url(asset:newsreader-regular); font-weight: 400; font-style: normal; }
@@ -35,6 +40,8 @@
 @font-face { font-family: "Cabin"; src: url(asset:cabin-medium-italic); font-weight: 500; font-style: italic; }
 @font-face { font-family: "Cabin"; src: url(asset:cabin-semibold); font-weight: 600; font-style: normal; }
 @font-face { font-family: "Cabin"; src: url(asset:cabin-semibold-italic); font-weight: 600; font-style: italic; }
+@font-face { font-family: "Cabin"; src: url(asset:cabin-bold); font-weight: 700; font-style: normal; }
+@font-face { font-family: "Cabin"; src: url(asset:cabin-bold-italic); font-weight: 700; font-style: italic; }
 @font-face { font-family: "Noto Sans Mono"; src: url(asset:notosansmono-regular); font-weight: 400; font-style: normal; }
 
 /* Page A4, marges uniformes et pagination monochrome. */

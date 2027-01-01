@@ -28,10 +28,12 @@ const fontDefinitions = [
   { file: "cabin-medium-italic.ttf", id: "cabin-medium-italic" },
   { file: "cabin-semibold.ttf", id: "cabin-semibold" },
   { file: "cabin-semibold-italic.ttf", id: "cabin-semibold-italic" },
+  { file: "cabin-bold.ttf", id: "cabin-bold" },
+  { file: "cabin-bold-italic.ttf", id: "cabin-bold-italic" },
   { file: "notosansmono-regular.ttf", id: "notosansmono-regular" }
 ];
 const fontDir = path.join(root, "vendor", "fonts");
-const fontLicensePaths = ["OFL.txt", "OFL-Newsreader.txt", "OFL-Cabin.txt"].map((file) => path.join(fontDir, file));
+const fontLicensePaths = ["OFL.txt", "OFL-Newsreader.txt", "OFL-Cabin.txt", "OFL-NotoSansMath.txt"].map((file) => path.join(fontDir, file));
 const fontLicenses = fontLicensePaths.map((file) => ({
   file,
   text: fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim() : ""

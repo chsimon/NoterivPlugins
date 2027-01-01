@@ -1,7 +1,7 @@
 #!/bin/sh
 # Compile le moteur officiel PMD puis l'intègre dans main.js avec le style
 # Tiemessen monochrome et ses polices statiques.
-# Prérequis : Git, rustup, Rust 1.100.1, Node.js et curl.
+# Prérequis : Git, rustup, Rust 1.100.1, Node.js, curl et Python 3 + fontTools.
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -23,6 +23,15 @@ if ! command -v node >/dev/null 2>&1; then
 fi
 if ! command -v curl >/dev/null 2>&1; then
   echo "curl est requis pour récupérer les polices statiques épinglées." >&2
+  exit 1
+fi
+PYTHON=${PYTHON:-python3}
+if ! command -v "$PYTHON" >/dev/null 2>&1; then
+  echo "Python 3 est requis pour compléter les glyphes des polices." >&2
+  exit 1
+fi
+if ! "$PYTHON" -c 'import fontTools' >/dev/null 2>&1; then
+  echo "Le module Python fontTools est requis pour compléter les glyphes." >&2
   exit 1
 fi
 
@@ -57,6 +66,8 @@ NEWSREADER_COMMIT="cfcb4f7af0e52c25e8df2a2431814c8e5fe2e155"
 CABIN_COMMIT="70efa8c3179359cc50b01ca184fec8a694156140"
 NEWSREADER_BASE="https://raw.githubusercontent.com/productiontype/Newsreader/$NEWSREADER_COMMIT"
 CABIN_BASE="https://raw.githubusercontent.com/impallari/Cabin/$CABIN_COMMIT"
+NOTO_MATH_COMMIT="d50d12f162efc7bde4ce60f64b03949c56c9f317"
+NOTO_MATH_BASE="https://raw.githubusercontent.com/google/fonts/$NOTO_MATH_COMMIT"
 
 fetch_file() {
   url=$1
@@ -68,6 +79,9 @@ fetch_file() {
 
 fetch_file "$NEWSREADER_BASE/OFL.txt" "$ROOT/vendor/fonts/OFL-Newsreader.txt"
 fetch_file "$CABIN_BASE/OFL.txt" "$ROOT/vendor/fonts/OFL-Cabin.txt"
+mkdir -p "$ROOT/.build/fonts"
+fetch_file "$NOTO_MATH_BASE/ofl/notosansmath/NotoSansMath-Regular.ttf" "$ROOT/.build/fonts/NotoSansMath-Regular.ttf"
+fetch_file "$NOTO_MATH_BASE/ofl/notosansmath/OFL.txt" "$ROOT/vendor/fonts/OFL-NotoSansMath.txt"
 
 for pair in \
   "Newsreader16pt-Regular.ttf newsreader-regular.ttf" \
@@ -89,11 +103,19 @@ for pair in \
   "Cabin-Medium.ttf cabin-medium.ttf" \
   "Cabin-MediumItalic.ttf cabin-medium-italic.ttf" \
   "Cabin-SemiBold.ttf cabin-semibold.ttf" \
-  "Cabin-SemiBoldItalic.ttf cabin-semibold-italic.ttf"
+  "Cabin-SemiBoldItalic.ttf cabin-semibold-italic.ttf" \
+  "Cabin-Bold.ttf cabin-bold.ttf" \
+  "Cabin-BoldItalic.ttf cabin-bold-italic.ttf"
 do
   set -- $pair
   fetch_file "$CABIN_BASE/fonts/TTF/$1" "$ROOT/vendor/fonts/$2"
 done
+
+# Ajoute uniquement les glyphes absents, sans remplacer les dessins existants.
+# Le donneur OFL reste dans .build et n'est pas embarqué comme 18e face.
+"$PYTHON" "$ROOT/scripts/augment-fonts.py" \
+  --donor "$ROOT/.build/fonts/NotoSansMath-Regular.ttf" \
+  --fonts-dir "$ROOT/vendor/fonts"
 
 cd "$ROOT"
 node build.js

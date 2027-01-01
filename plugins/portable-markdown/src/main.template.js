@@ -1,14 +1,16 @@
 // Portable Markdown (PMD) pour Noteriv
 // Panneau autonome : fichiers .pmd, édition, contrôle local, moteur officiel,
 // aperçu paginé, export PDF et conversions simples depuis/vers Markdown.
-// Desktop uniquement. Aucune dépendance npm, aucun accès hors du coffre et
-// aucun téléchargement : le moteur officiel est intégré ou importé une fois.
+// Desktop uniquement. Aucune dépendance npm ni téléchargement : le moteur
+// officiel est intégré ou importé une fois. Seuls les styles explicitement
+// choisis dans un répertoire peuvent être lus hors du coffre.
 
 /*__PMD_ENGINE__*/
 /*__PMD_WEB_LICENSE__*/
 /*__PMD_RS_LICENSE__*/
 /*__PMD_FONT_LICENSE__*/
 
+var PDF_EXPORT_FIX_ID = "pdf-suffix-r2";
 var EMBEDDED_PMD_WASM_BASE64 = "/*__PMD_WASM_BASE64__*/";
 var EMBEDDED_PMD_WASM_SHA256 = "/*__PMD_WASM_SHA256__*/";
 var DEFAULT_PMD_STYLE = /*__PMD_DEFAULT_STYLE__*/;
@@ -20,6 +22,7 @@ var cachedWasmBytes = null;
 var changeTimer = null;
 var panelCleanup = null;
 var largePreviewCleanup = null;
+var largePreviewHost = null;
 var largePreviewRefresh = null;
 var largePreviewFile = null;
 var largePreviewTitle = "";
@@ -36,7 +39,6 @@ var WASM_CACHE_PATH = ".noteriv/plugins/portable-markdown/pmd-wasm.base64";
 var LARGE_PREVIEW_PANEL_ID = "pmd-large-preview";
 var LARGE_PREVIEW_PANEL_TITLE = "Aperçu PMD";
 var BUILT_IN_STYLE_LABEL = "Tiemessen monochrome (intégré)";
-var LARGE_PREVIEW_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16M7 8h2M15 8h4"/></svg>';
 var PMD_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5.4 2h13.5v14.4H5.4Z"/><path d="M8.7 9.8V5l2 2.4L12.7 5v4.8"/><path d="M3.6 12.9c-1 0-1.8.8-1.8 1.8v5.8c0 1 .8 1.8 1.8 1.8h16.9c1 0 1.8-.8 1.8-1.8v-5.8c0-1-.8-1.8-1.8-1.8"/></svg>';
 var SECTION_NAMES = ["meta", "body", "style", "asset", "layout", "form", "comments", "signature", "end"];
 var SECTION_RANK = { meta: 0, body: 1, style: 2, asset: 3, layout: 4, form: 5, comments: 6, signature: 7, end: 8 };
@@ -172,6 +174,34 @@ async function listStyleFiles() {
   // Un .md est accepté lorsqu'il contient uniquement du CSS brut. Cela permet
   // d'utiliser une note Noteriv comme modèle de style partagé dans tout le plugin.
   return listVaultFiles([".css", ".md"]);
+}
+
+function directoryStyleFiles(fileList) {
+  // webkitdirectory expose des File utilisables même hors du vault. Le chemin
+  // relatif sert uniquement à afficher et distinguer les choix ; le contenu du
+  // style retenu est copié dans la configuration pour survivre au redémarrage.
+  var entries = [];
+  var seen = Object.create(null);
+  Array.prototype.slice.call(fileList || []).forEach(function(file) {
+    if (!file) return;
+    var name = file.name || basename(file.webkitRelativePath || "");
+    if (!isStyleFilePath(name)) return;
+    var relative = normalizeRelativePath(file.webkitRelativePath || name);
+    if (!relative || seen[relative]) return;
+    seen[relative] = true;
+    entries.push({ path: relative, file: file });
+  });
+  entries.sort(function(a, b) { return a.path.localeCompare(b.path); });
+  var directory = "";
+  if (entries.length && entries.every(function(entry) { return entry.path.includes("/"); })) {
+    var root = entries[0].path.split("/")[0];
+    if (entries.every(function(entry) { return entry.path.split("/")[0] === root; })) directory = root;
+  }
+  return {
+    entries: entries,
+    files: entries.map(function(entry) { return entry.path; }),
+    directory: directory
+  };
 }
 
 async function uniquePath(desired) {
@@ -981,6 +1011,21 @@ async function loadConfig() {
         var stylePath = normalizeRelativePath(saved.defaultStyle);
         if (stylePath && isStyleFilePath(stylePath)) loaded.defaultStyle = stylePath;
       }
+      if (loaded.defaultStyle && typeof saved.defaultStyleContent === "string" && saved.defaultStyleContent) {
+        try {
+          var storedContent = normalizeStyleCss(saved.defaultStyleContent);
+          if (new TextEncoder().encode(storedContent).length <= 2 * 1024 * 1024) {
+            loaded.defaultStyleContent = storedContent;
+            if (typeof saved.defaultStyleDirectory === "string") {
+              var storedDirectory = normalizeRelativePath(saved.defaultStyleDirectory);
+              if (storedDirectory) loaded.defaultStyleDirectory = storedDirectory;
+            }
+          }
+        } catch (_) {
+          // Une ancienne configuration de vault reste utilisable si une copie
+          // de style externe est invalide ou incomplète.
+        }
+      }
     }
   } catch (_) {}
   return loaded;
@@ -1128,6 +1173,16 @@ async function readVaultStyle(stylePath) {
     throw new Error("Le fichier de style est trop volumineux (maximum 2 Mo).");
   }
   return normalizeStyleCss(css);
+}
+
+async function readSelectedStyle(stylePath) {
+  // Les anciens réglages pointent vers le vault et restent relus à chaque
+  // utilisation. Un style provenant du sélecteur de dossier utilise sa copie
+  // validée, car Noteriv ne conserve pas l'accès au dossier après redémarrage.
+  if (config && config.defaultStyle === stylePath && config.defaultStyleContent) {
+    return normalizeStyleCss(config.defaultStyleContent);
+  }
+  return readVaultStyle(stylePath);
 }
 
 function extractPmdCodeBlocks(text) {
@@ -1293,7 +1348,7 @@ async function prepareTemporaryPmd(source, stylePath, dependencies) {
 
   var revised = source;
   if (stylePath) {
-    revised = replacePmdStyle(source, await readVaultStyle(stylePath));
+    revised = replacePmdStyle(source, await readSelectedStyle(stylePath));
     revised = ensureReferencedDefaultPmdFonts(revised);
   } else if (useEmbeddedStyle) {
     revised = applyDefaultPmdLayout(source);
@@ -1380,6 +1435,31 @@ function defaultPdfPath(notePath) {
   return vaultPath ? vaultPath + "/" + relativePdf : relativePdf;
 }
 
+function chosenPdfPath(chosen) {
+  var value = String(chosen || "").trim();
+  // Le dialogue standard de Noteriv est filtré Markdown. Sur macOS, il peut
+  // ajouter .md à « note.pdf ». On retire toute chaîne de suffixes PDF/Markdown,
+  // y compris un ancien « note.pdf.md.pdf », puis on rend un seul .pdf.
+  var match = value.match(/^(.*?)((?:\.(?:pdf|md|markdown))+)$/i);
+  if (match && match[2].toLowerCase() === ".pdf") return value;
+  var stem = match ? match[1] : value;
+  return (stem || "note") + ".pdf";
+}
+
+function pdfPathInsideVault(filePath) {
+  var vaultPath = api && api.app && typeof api.app.vaultPath === "string" ? api.app.vaultPath : "";
+  var root = vaultPath.replace(/\\/g, "/").replace(/\/+$/, "");
+  var target = String(filePath || "").replace(/\\/g, "/").replace(/\/+$/, "");
+  if (!root || !target) return false;
+  return target === root || target.startsWith(root + "/");
+}
+
+function joinNativePath(directory, filePath) {
+  var name = basename(String(filePath || "").replace(/\\/g, "/"));
+  var parent = String(directory || "").replace(/\\/g, "/").replace(/\/+$/, "");
+  return parent ? parent + "/" + name : (/^\//.test(String(directory || "")) ? "/" + name : name);
+}
+
 async function savePdfToChosenPath(file, notePath, bridge) {
   if (!file || !file.info || !file.info.valid) throw new Error("Le PMD actif ne produit pas un PDF valide.");
   if (file.info.stale) throw new Error("La mise en page temporaire est obsolète. Rafraîchissez l'aperçu avant l'export.");
@@ -1395,9 +1475,31 @@ async function savePdfToChosenPath(file, notePath, bridge) {
   if (native && typeof native.saveFileDialog === "function" && typeof native.writeBinaryFile === "function") {
     var chosen = await native.saveFileDialog(defaultPath);
     if (!chosen) return { canceled: true, path: null, defaultPath: defaultPath, download: false };
-    var target = /\.pdf$/i.test(chosen) ? chosen : chosen + ".pdf";
+    var target = chosenPdfPath(chosen);
+    // Hors du vault, Noteriv n'autorise que le chemin exactement choisi. Si la
+    // correction du suffixe change ce chemin, un dialogue de dossier donne à
+    // l'utilisateur le contrôle explicite de la nouvelle autorisation.
+    if (target !== chosen && !pdfPathInsideVault(target) && typeof native.showOpenDialog === "function") {
+      var normalizedTarget = target.replace(/\\/g, "/");
+      var parent = dirname(normalizedTarget);
+      if (!parent && normalizedTarget.startsWith("/")) parent = "/";
+      var permission = await native.showOpenDialog({
+        title: "Confirmez le dossier pour autoriser l’écriture du PDF",
+        defaultPath: parent || undefined,
+        properties: ["openDirectory"]
+      });
+      if (!permission || permission.canceled || !permission.filePaths || !permission.filePaths.length) {
+        return { canceled: true, path: null, defaultPath: defaultPath, download: false };
+      }
+      target = joinNativePath(permission.filePaths[0], normalizedTarget);
+    }
+    if (/\.(?:pdf|md|markdown)\.pdf$/i.test(target)) {
+      throw new Error("Chemin PDF invalide après normalisation [" + PDF_EXPORT_FIX_ID + "] : " + target);
+    }
     var written = await native.writeBinaryFile(target, bytesToBase64(bytes));
-    if (!written) throw new Error("Écriture PDF refusée par Noteriv pour " + target + ".");
+    if (!written) {
+      throw new Error("Écriture PDF refusée par Noteriv pour " + target + " [" + PDF_EXPORT_FIX_ID + "]. Choix initial : " + chosen);
+    }
     return { canceled: false, path: target, defaultPath: defaultPath, download: false };
   }
   if (typeof document === "undefined" || !document.body) {
@@ -1769,28 +1871,105 @@ function removeLargePreviewClass(element, name) {
   }).join(" ");
 }
 
-function largePreviewRibbonButton() {
+function mainPanelRibbonButton() {
   if (typeof document === "undefined" || typeof document.querySelector !== "function") return null;
-  return document.querySelector('button[title="' + LARGE_PREVIEW_PANEL_TITLE + '"]');
+  var titles = [panelTitle(), "PORTABLE MARKDOWN", "Panneau détaillé"];
+  for (var index = 0; index < titles.length; index += 1) {
+    var button = document.querySelector('button[title="' + titles[index] + '"]');
+    if (button) return button;
+  }
+  return null;
 }
 
-function largePreviewRibbonOpen(button) {
+function ribbonButtonOpen(button) {
   return Boolean(button && (" " + (button.className || "") + " ").includes(" ribbon-btn-active "));
 }
 
-async function setLargePreviewPanelOpen(open) {
-  // L'API de plugins ne expose pas l'ouverture d'un panneau. Son bouton de
-  // ruban est le contrôle Noteriv qui ajoute ce panneau sans fermer les autres.
+async function setMainPanelOpen(open) {
+  // Noteriv n'expose pas d'API d'ouverture. Le bouton unique du panneau
+  // principal pilote donc aussi le volet adjacent créé par le plugin.
   for (var attempt = 0; attempt < 20; attempt += 1) {
-    var button = largePreviewRibbonButton();
+    var button = mainPanelRibbonButton();
     if (button) {
-      if (largePreviewRibbonOpen(button) !== open) button.click();
+      if (ribbonButtonOpen(button) !== open) button.click();
       return true;
     }
     if (!open) return false;
     await new Promise(function(resolve) { setTimeout(resolve, 50); });
   }
-  throw new Error("Le volet Aperçu PMD est introuvable dans le ruban Noteriv.");
+  throw new Error("Le panneau Portable Markdown est introuvable dans le ruban Noteriv.");
+}
+
+function destroyLargePreviewPanel() {
+  if (largePreviewCleanup) {
+    var cleanup = largePreviewCleanup;
+    largePreviewCleanup = null;
+    cleanup();
+  }
+  largePreviewRefresh = null;
+  if (largePreviewHost) {
+    var host = largePreviewHost;
+    largePreviewHost = null;
+    if (typeof host.remove === "function") host.remove();
+    else if (host.parentNode && typeof host.parentNode.removeChild === "function") host.parentNode.removeChild(host);
+  }
+}
+
+function resetLargePmdPreview(closeMain) {
+  if (closeMain !== false) {
+    var button = mainPanelRibbonButton();
+    if (ribbonButtonOpen(button)) button.click();
+  }
+  destroyLargePreviewPanel();
+  largePreviewFile = null;
+  largePreviewTitle = "";
+}
+
+function closeLargePmdPreview() {
+  // Il n'existe plus de fermeture indépendante : le × de l'aperçu et l'icône
+  // unique ferment le panneau principal et son volet adjacent ensemble.
+  resetLargePmdPreview(true);
+}
+
+function ensureLargePreviewPanel(mainContainer) {
+  destroyLargePreviewPanel();
+  var mainHost = mainContainer && mainContainer.parentElement;
+  var parent = mainHost && mainHost.parentNode;
+  if (!mainHost || !parent || typeof document === "undefined") return null;
+
+  // Ce volet est un frère DOM du panneau Noteriv, pas un second panneau
+  // enregistré. Noteriv ne conserve donc qu'une seule icône de ruban.
+  var host = document.createElement("div");
+  host.className = "outline-panel plugin-panel nr-pmd-large-panel-host";
+  host.setAttribute("data-pmd-preview", "");
+  var header = document.createElement("div");
+  header.className = "outline-header";
+  var heading = document.createElement("span");
+  heading.className = "outline-title";
+  heading.textContent = LARGE_PREVIEW_PANEL_TITLE;
+  var close = document.createElement("button");
+  close.className = "outline-close";
+  close.title = "Close";
+  close.setAttribute("aria-label", "Fermer le panneau et l’aperçu PMD");
+  close.addEventListener("click", function(event) {
+    if (event && typeof event.preventDefault === "function") event.preventDefault();
+    if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+    closeLargePmdPreview();
+  });
+  header.append(heading, close);
+  var body = document.createElement("div");
+  body.className = "plugin-panel-body nr-pmd-large-panel-body";
+  host.append(header, body);
+  if (typeof parent.insertBefore === "function") parent.insertBefore(host, mainHost);
+  else parent.append(host);
+  largePreviewHost = host;
+  try {
+    renderLargePmdPreview(body);
+  } catch (error) {
+    destroyLargePreviewPanel();
+    throw error;
+  }
+  return host;
 }
 
 async function openLargePmdPreview(file, documentTitle) {
@@ -1798,24 +1977,19 @@ async function openLargePmdPreview(file, documentTitle) {
   if (typeof document === "undefined") throw new Error("L'aperçu PMD nécessite l'interface desktop de Noteriv.");
   largePreviewFile = file;
   largePreviewTitle = documentTitle || file.info.title || "Document PMD";
-  if (largePreviewRefresh) largePreviewRefresh();
-  await setLargePreviewPanelOpen(true);
-  return true;
-}
-
-function closeLargePmdPreview() {
-  var button = largePreviewRibbonButton();
-  if (largePreviewRibbonOpen(button)) button.click();
-  if (!largePreviewCleanup) return;
-  var cleanup = largePreviewCleanup;
-  largePreviewCleanup = null;
-  cleanup();
-}
-
-function resetLargePmdPreview() {
-  closeLargePmdPreview();
-  largePreviewFile = null;
-  largePreviewTitle = "";
+  if (largePreviewRefresh) {
+    largePreviewRefresh();
+    return true;
+  }
+  await setMainPanelOpen(true);
+  for (var attempt = 0; attempt < 20; attempt += 1) {
+    if (largePreviewRefresh) {
+      largePreviewRefresh();
+      return true;
+    }
+    await new Promise(function(resolve) { setTimeout(resolve, 50); });
+  }
+  throw new Error("Le volet Aperçu PMD n’a pas pu être associé au panneau principal.");
 }
 
 function renderLargePmdPreview(container) {
@@ -1998,7 +2172,7 @@ function staticPanelHtml() {
     '</div>',
     '</details>',
     '<details class="nr-pmd-section">',
-    '<summary>Style CSS du document</summary>',
+    '<summary>Style du document</summary>',
     '<div class="section-body">',
     '<label class="section-label">Fichier de style (.css ou .md)<input type="file" data-role="style-file" accept=".css,.md,text/css,text/markdown"></label>',
     '<div data-role="style-file-name" class="help file-name">Aucun fichier de style choisi.</div>',
@@ -2533,7 +2707,6 @@ function makeDetailedPanel(container) {
       preserveDraft();
       if (!state.dirty && lastPanelDraftKey === state.draftKey) lastPanelDraftKey = null;
       resolveConfirmation(false);
-      closeLargePmdPreview();
       clearPages();
       container.innerHTML = "";
       if (activePanel === controller) activePanel = null;
@@ -2657,7 +2830,6 @@ function makeCompactPanel(container, dependencies) {
       state.token += 1;
       state.busy = false;
       state.file = null;
-      resetLargePmdPreview();
       container.innerHTML = "";
       if (activePanel === controller) activePanel = null;
     }
@@ -2675,23 +2847,13 @@ function panelTitle() {
 
 function registerSidebarPanel() {
   if (!api) return;
-  resetLargePmdPreview();
+  resetLargePmdPreview(false);
   api.ui.removeSidebarPanel("pmd-panel");
+  // Retirer aussi l'ancien enregistrement lors d'une mise à jour à chaud.
   api.ui.removeSidebarPanel(LARGE_PREVIEW_PANEL_ID);
-  // Noteriv conserve l'ordre d'insertion de sa Map et affiche les panneaux
-  // ouverts dans cet ordre, après les volets centraux. Enregistrer d'abord
-  // l’Aperçu PMD le place donc entre ces volets et le panneau de réglages,
-  // même si le panneau épuré est ouvert avant de déclencher l'aperçu.
-  // L’Aperçu PMD est disponible dans les deux modes : le panneau détaillé
-  // l'ouvre par son bouton, le panneau épuré l'ouvre automatiquement.
-  api.ui.addSidebarPanel({
-    id: LARGE_PREVIEW_PANEL_ID,
-    title: LARGE_PREVIEW_PANEL_TITLE,
-    icon: LARGE_PREVIEW_ICON,
-    render: function(container) { return renderLargePmdPreview(container); }
-  });
   // PluginMount ne recharge que si la fonction render change. Une closure
-  // nouvelle force donc Noteriv à remplacer le panneau déjà ouvert.
+  // nouvelle force donc Noteriv à remplacer le panneau déjà ouvert. L'aperçu
+  // est créé comme frère DOM par renderPanel : une seule icône est enregistrée.
   api.ui.addSidebarPanel({
     id: "pmd-panel",
     title: panelTitle(),
@@ -2706,15 +2868,25 @@ function renderPanel(container, dependencies) {
     panelCleanup = null;
     previousCleanup();
   }
-  var controller = config && config.panelMode === "detailed" ? makeDetailedPanel(container) : makeCompactPanel(container, dependencies);
+  var controller = null;
   var cleaned = false;
   var cleanup = function() {
     if (cleaned) return;
     cleaned = true;
     if (panelCleanup === cleanup) panelCleanup = null;
-    controller.cleanup();
+    if (controller) controller.cleanup();
+    // Ne pas recliquer sur le ruban pendant le démontage Noteriv : cela
+    // rouvrirait le panneau au lieu de laisser la fermeture se terminer.
+    resetLargePmdPreview(false);
   };
   panelCleanup = cleanup;
+  try {
+    ensureLargePreviewPanel(container);
+    controller = config && config.panelMode === "detailed" ? makeDetailedPanel(container) : makeCompactPanel(container, dependencies);
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
   return cleanup;
 }
 
@@ -2723,14 +2895,17 @@ function staticSettingsHtml() {
     '<div class="nr-pmd nr-pmd-settings">',
     '<style>', pluginStyles(), '</style>',
     '<h2>Portable Markdown</h2>',
+    '<label class="section-label">Panneau latéral<select class="st-select" data-role="panel-mode"><option value="compact" selected>Panneau épuré (défaut)</option><option value="detailed">Panneau détaillé</option></select></label>',
+    '<label class="section-label">Répertoire des styles<input class="st-text-input" data-role="style-directory" type="file" accept=".css,.md,text/css,text/markdown" webkitdirectory directory multiple></label>',
+    '<div data-role="style-directory-name" class="help file-name">Aucun répertoire choisi.</div>',
+    '<label class="section-label">Style par défaut (.css ou .md)<select class="st-select" data-role="default-style"><option value="">Style du document, sinon ' + BUILT_IN_STYLE_LABEL + '</option></select></label>',
+    '<p class="help">Choisissez d’abord le répertoire qui contient les styles, dans le vault ou ailleurs, puis le style dans la liste. Le contenu du style choisi est copié dans les réglages pour rester disponible hors ligne après un redémarrage ; resélectionnez-le après l’avoir modifié. Sans choix, le style du document est conservé, puis ' + BUILT_IN_STYLE_LABEL + ' est utilisé si nécessaire. Un .md doit contenir uniquement du CSS brut UTF-8, sans texte Markdown ni fence. Aucun document source n’est modifié.</p>',
+    '<label class="section-label">Langue par défaut pour les nouvelles conversions<input class="st-text-input" data-role="language" type="text" maxlength="20"></label>',
     '<p>Le contrôle structurel et les conversions fonctionnent localement. La validation complète, la pagination fidèle et le PDF utilisent le moteur officiel <code>pmd.wasm</code>, sans accès réseau.</p>',
     '<p data-role="engine-status" class="engine-status"></p>',
+    '<p class="help">Correctif export PDF actif : <code>' + PDF_EXPORT_FIX_ID + '</code>.</p>',
     '<label class="section-label">Importer le moteur officiel <code>pmd.wasm</code><input class="st-text-input" data-role="engine-file" type="file" accept=".wasm,application/wasm"></label>',
     '<p class="help">Si le moteur n’est pas déjà intégré au plugin, téléchargez <code>pmd.wasm</code> depuis <code>https://portablemarkdown.com/pmd.wasm</code>, puis importez-le ici. Il sera conservé en Base64 dans le coffre et restera disponible hors ligne après un redémarrage. Un moteur importé reste prioritaire jusqu’à ce que vous restauriez le moteur intégré.</p>',
-    '<label class="section-label">Panneau latéral<select class="st-select" data-role="panel-mode"><option value="detailed">Panneau détaillé</option><option value="compact" selected>Panneau épuré (par défaut)</option></select></label>',
-    '<label class="section-label">Style CSS pour les aperçus et le panneau épuré (.css ou .md)<select class="st-select" data-role="default-style"><option value="">Style du document, sinon ' + BUILT_IN_STYLE_LABEL + '</option></select></label>',
-    '<p class="help">Sans choix, le style du document est conservé ; les conversions Markdown et les PMD sans style utilisent ' + BUILT_IN_STYLE_LABEL + ', avec ses polices embarquées. Un fichier .css ou .md choisi ici reste prioritaire et reçoit automatiquement les polices Tiemessen qu’il référence si elles manquent. Un .md doit contenir uniquement du CSS brut UTF-8, sans texte Markdown ni fence. Aucun document source n’est modifié.</p>',
-    '<label class="section-label">Langue par défaut pour les nouvelles conversions<input class="st-text-input" data-role="language" type="text" maxlength="20"></label>',
     '<div class="row"><button type="button" class="st-test-btn" data-action="save">Enregistrer les réglages</button><button type="button" class="st-test-btn" data-action="test">Tester le moteur</button><button type="button" class="st-test-btn" data-action="restore">Réutiliser le moteur intégré</button></div>',
     '<div data-role="status" class="status" role="status"></div>',
     '</div>'
@@ -2743,6 +2918,8 @@ function renderSettings(container) {
   var engineStatus = container.querySelector('[data-role="engine-status"]');
   var language = container.querySelector('[data-role="language"]');
   var panelMode = container.querySelector('[data-role="panel-mode"]');
+  var styleDirectory = container.querySelector('[data-role="style-directory"]');
+  var styleDirectoryName = container.querySelector('[data-role="style-directory-name"]');
   var defaultStyle = container.querySelector('[data-role="default-style"]');
   var status = container.querySelector('[data-role="status"]');
   engineStatus.textContent = EMBEDDED_PMD_WASM_BASE64
@@ -2750,11 +2927,107 @@ function renderSettings(container) {
     : "Moteur non intégré : importez pmd.wasm ci-dessous, ou utilisez un moteur déjà importé.";
   language.value = config.defaultLanguage;
   panelMode.value = config.panelMode;
-  var styleOptionsReady = listStyleFiles().then(function(result) {
-    fillStyleSelect(defaultStyle, result.files, config.defaultStyle, "Style du document, sinon " + BUILT_IN_STYLE_LABEL);
-  }).catch(function(error) {
-    status.textContent = "Styles CSS impossibles à lister : " + error.message;
+
+  var emptyStyleLabel = "Style du document, sinon " + BUILT_IN_STYLE_LABEL;
+  var directoryEntries = [];
+  var selectedDirectory = config.defaultStyleDirectory || "";
+  var selectedStylePath = config.defaultStyle || "";
+  var selectedStyleContent = config.defaultStyleContent || "";
+  var styleReadToken = 0;
+  var styleSelectionError = null;
+  var styleOptionsReady = Promise.resolve();
+  fillStyleSelect(defaultStyle, selectedStylePath ? [selectedStylePath] : [], selectedStylePath, emptyStyleLabel);
+  styleDirectoryName.textContent = selectedDirectory
+    ? "Répertoire mémorisé : " + selectedDirectory + ". Resélectionnez-le pour choisir un autre style."
+    : selectedStylePath
+      ? "Style de vault mémorisé : " + selectedStylePath + ". Choisissez un répertoire pour le remplacer."
+      : "Aucun répertoire choisi.";
+
+  function showDirectorySelection(result) {
+    styleDirectoryName.textContent = result.directory
+      ? "Répertoire : " + result.directory + " (" + result.files.length + " style(s) trouvé(s))."
+      : result.files.length + " style(s) trouvé(s) dans le répertoire choisi.";
+  }
+
+  async function waitForStyleSelection() {
+    // Suivre les lectures successives si l'utilisateur change encore de style
+    // pendant qu'un fichier est en cours de lecture.
+    for (var attempt = 0; attempt < 20; attempt += 1) {
+      var pending = styleOptionsReady;
+      await pending;
+      if (pending === styleOptionsReady) break;
+    }
+    if (styleSelectionError) throw styleSelectionError;
+    if (defaultStyle.value !== selectedStylePath) throw new Error("La sélection du style a changé. Vérifiez-la avant d’enregistrer.");
+    var needsContent = directoryEntries.some(function(entry) { return entry.path === defaultStyle.value; });
+    if (defaultStyle.value && needsContent && !selectedStyleContent) {
+      throw new Error("Le style sélectionné n’a pas encore été lu. Réessayez dans un instant.");
+    }
+  }
+
+  styleDirectory.addEventListener("change", function() {
+    styleReadToken += 1;
+    styleSelectionError = null;
+    styleOptionsReady = Promise.resolve();
+    try {
+      var result = directoryStyleFiles(styleDirectory.files);
+      if (!result.entries.length) throw new Error("Le répertoire choisi ne contient aucun fichier .css ou .md.");
+      directoryEntries = result.entries;
+      selectedDirectory = result.directory;
+      selectedStylePath = "";
+      selectedStyleContent = "";
+      fillStyleSelect(defaultStyle, result.files, "", emptyStyleLabel);
+      showDirectorySelection(result);
+      status.textContent = "Choisissez maintenant le style à utiliser.";
+    } catch (error) {
+      directoryEntries = [];
+      selectedDirectory = "";
+      selectedStylePath = "";
+      selectedStyleContent = "";
+      fillStyleSelect(defaultStyle, [], "", emptyStyleLabel);
+      styleDirectoryName.textContent = "Aucun répertoire de styles valide choisi.";
+      styleSelectionError = error;
+      status.textContent = error.message;
+    }
   });
+
+  defaultStyle.addEventListener("change", function() {
+    var token = ++styleReadToken;
+    var chosenPath = defaultStyle.value;
+    selectedStylePath = chosenPath;
+    selectedStyleContent = "";
+    styleSelectionError = null;
+    if (!chosenPath) {
+      styleOptionsReady = Promise.resolve();
+      status.textContent = "Le style du document sera conservé.";
+      return;
+    }
+    var entry = directoryEntries.find(function(candidate) { return candidate.path === chosenPath; });
+    if (!entry) {
+      // Une configuration ancienne ou déjà rechargée n'a pas de File vivant.
+      if (chosenPath === config.defaultStyle) {
+        selectedStyleContent = config.defaultStyleContent || "";
+        styleOptionsReady = Promise.resolve();
+        return;
+      }
+      styleSelectionError = new Error("Resélectionnez le répertoire contenant " + chosenPath + ".");
+      styleOptionsReady = Promise.resolve();
+      status.textContent = styleSelectionError.message;
+      return;
+    }
+    status.textContent = "Lecture du style " + chosenPath + "…";
+    styleOptionsReady = readStyleFile(entry.file).then(function(css) {
+      if (token !== styleReadToken) return;
+      selectedStyleContent = css;
+      selectedStylePath = chosenPath;
+      status.textContent = "Style prêt : " + chosenPath;
+    }).catch(function(error) {
+      if (token !== styleReadToken) return;
+      styleSelectionError = error;
+      status.textContent = error.message;
+    });
+  });
+
   engineFile.addEventListener("change", async function() {
     var file = engineFile.files && engineFile.files[0];
     if (!file) return;
@@ -2768,15 +3041,27 @@ function renderSettings(container) {
   });
   container.querySelector('[data-action="save"]').addEventListener("click", async function() {
     try {
-      await styleOptionsReady;
+      await waitForStyleSelection();
       if (language.value && !validLanguage(language.value)) throw new Error("Balise de langue invalide.");
       var previousMode = config.panelMode;
       var previousStyle = config.defaultStyle;
+      var previousContent = config.defaultStyleContent || "";
+      var previousDirectory = config.defaultStyleDirectory || "";
       config.defaultLanguage = language.value;
       config.panelMode = panelMode.value === "detailed" ? "detailed" : "compact";
       config.defaultStyle = defaultStyle.value;
+      if (config.defaultStyle && selectedStyleContent) {
+        config.defaultStyleContent = selectedStyleContent;
+        if (selectedDirectory) config.defaultStyleDirectory = selectedDirectory;
+        else delete config.defaultStyleDirectory;
+      } else {
+        delete config.defaultStyleContent;
+        delete config.defaultStyleDirectory;
+      }
       await saveConfig();
-      if (previousMode !== config.panelMode || previousStyle !== config.defaultStyle) registerSidebarPanel();
+      if (previousMode !== config.panelMode || previousStyle !== config.defaultStyle || previousContent !== (config.defaultStyleContent || "") || previousDirectory !== (config.defaultStyleDirectory || "")) {
+        registerSidebarPanel();
+      }
       status.textContent = "Réglages enregistrés. Panneau : " + panelTitle() + ".";
     } catch (error) { status.textContent = error.message; }
   });
@@ -2825,7 +3110,7 @@ module.exports = {
 
   onUnload: function() {
     clearTimeout(changeTimer);
-    resetLargePmdPreview();
+    resetLargePmdPreview(false);
     if (panelCleanup) panelCleanup();
     panelCleanup = null;
     activePanel = null;
@@ -2870,13 +3155,17 @@ module.exports = {
     engineCompatibilityWarnings: engineCompatibilityWarnings,
     listPmdFiles: listPmdFiles,
     listStyleFiles: listStyleFiles,
+    directoryStyleFiles: directoryStyleFiles,
     isStyleFilePath: isStyleFilePath,
     readVaultStyle: readVaultStyle,
+    readSelectedStyle: readSelectedStyle,
     extractPmdCodeBlocks: extractPmdCodeBlocks,
     currentPmdContext: currentPmdContext,
     prepareTemporaryPmd: prepareTemporaryPmd,
     prepareCurrentNotePmd: prepareCurrentNotePmd,
     defaultPdfPath: defaultPdfPath,
+    pdfExportFixId: PDF_EXPORT_FIX_ID,
+    chosenPdfPath: chosenPdfPath,
     savePdfToChosenPath: savePdfToChosenPath,
     renderPmdCodeBlock: renderPmdCodeBlock,
     refreshCurrentNotePmdBlocks: refreshCurrentNotePmdBlocks,
@@ -2908,6 +3197,8 @@ module.exports = {
     openLargePmdPreview: openLargePmdPreview,
     closeLargePmdPreview: closeLargePmdPreview,
     resetLargePmdPreview: resetLargePmdPreview,
+    ensureLargePreviewPanel: ensureLargePreviewPanel,
+    destroyLargePreviewPanel: destroyLargePreviewPanel,
     renderLargePmdPreview: renderLargePmdPreview,
     staticCompactPanelHtml: staticCompactPanelHtml,
     staticSettingsHtml: staticSettingsHtml,

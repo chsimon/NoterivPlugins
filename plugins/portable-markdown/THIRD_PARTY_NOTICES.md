@@ -28,7 +28,7 @@ Copyright 2020 The Newsreader Project Authors (https://github.com/productiontype
 
 ## Cabin
 
-Les six faces statiques Cabin (400, 500 et 600, normales et italiques) proviennent de [`impallari/Cabin`](https://github.com/impallari/Cabin), commit `70efa8c3179359cc50b01ca184fec8a694156140`, dossier `fonts/TTF`.
+Les huit faces statiques Cabin (400, 500, 600 et 700, normales et italiques) proviennent de [`impallari/Cabin`](https://github.com/impallari/Cabin), commit `70efa8c3179359cc50b01ca184fec8a694156140`, dossier `fonts/TTF`.
 
 Copyright 2018 The Cabin Project Authors (https://github.com/impallari/Cabin.git). Ces polices sont distribuées sous **SIL Open Font License 1.1**. Le texte complet figure dans `vendor/fonts/OFL-Cabin.txt` et dans `main.js` lorsqu’elles sont intégrées.
 
@@ -38,6 +38,18 @@ La face statique `notosansmono-regular.ttf` provient du fichier `mono-regular.tt
 
 Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic). Cette police est distribuée sous **SIL Open Font License 1.1**. Le texte complet figure dans `vendor/fonts/OFL.txt` et dans `main.js` lorsqu’elle est intégrée.
 
-Le script de build copie ou télécharge ces 15 fichiers, puis `build.js` les incorpore en Base64 dans `main.js` avec les trois licences. Les documents PMD générés avec cette mise en page contiennent le style et les polices nécessaires à leur restitution autonome. Conformément à l’OFL, ces licences des polices ne s’appliquent pas aux documents créés avec elles.
+## Noto Sans Math, donneur de glyphes
+
+Les glyphes absents des 17 faces sont complétés depuis **Noto Sans Math Regular**, fichier statique épinglé de [`google/fonts`](https://github.com/google/fonts), commit `d50d12f162efc7bde4ce60f64b03949c56c9f317`, chemin `ofl/notosansmath/NotoSansMath-Regular.ttf`, empreinte Git Blob `7e505c9bad286732f4d6daf0165e6b6cbbe57079`.
+
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/math). Cette police est distribuée sous **SIL Open Font License 1.1**. Le texte complet, épinglé à la même révision avec empreinte Git Blob `8d0233915288c80e1d1ca9e164a76bdcae2ddc45`, figure dans `vendor/fonts/OFL-NotoSansMath.txt` et dans `main.js` lorsque les polices sont intégrées.
+
+## Versions modifiées des 17 faces
+
+`scripts/augment-fonts.py` copie les contours manquants des blocs grec, symboles de type lettre, flèches (U+2190–U+21FF), opérateurs mathématiques, symboles techniques, formes géométriques, symboles divers et dingbats. Il les met à l’échelle de chaque face, les ajoute en fin de police et préserve tous les glyphes et mappings existants. Dans Noto Sans Mono, les ajouts conservent la chasse fixe de 600 unités et sont centrés sans débordement. Le donneur n’est pas embarqué comme une 18e face et aucun repli système n’est nécessaire.
+
+Ces fichiers sont donc des **versions modifiées** de Newsreader, Cabin et Noto Sans Mono contenant des glyphes Noto Sans Math. Une notice de modification et d’attribution est ajoutée dans leurs métadonnées (name ID 10), sans altérer les notices de copyright ou de licence d’origine. Aucune des licences sources ne déclare de nom de police réservé après sa notice de copyright.
+
+Le script de build copie ou télécharge les 17 faces et le donneur, exécute `scripts/augment-fonts.py`, puis `build.js` incorpore les 17 faces en Base64 dans `main.js` avec les quatre licences OFL. Les documents PMD générés avec cette mise en page contiennent le style et les polices nécessaires à leur restitution autonome. Conformément à l’OFL, ces licences des polices ne s’appliquent pas aux documents créés avec elles.
 
 Les autres polices éventuellement incorporées dans des documents PMD par leurs auteurs conservent leurs propres licences.
